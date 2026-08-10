@@ -16,9 +16,16 @@
     { key: 'actual_start', elementId: 'actual_start_field', types: ['DATE'], required: false },
     { key: 'actual_end', elementId: 'actual_end_field', types: ['DATE'], required: false },
     { key: 'progress', elementId: 'progress_field', types: ['NUMBER'], required: true },
-    { key: 'is_milestone', elementId: 'is_milestone_field', types: ['CHECK_BOX'], required: false },
     { key: 'project_planned_start_date', elementId: 'project_planned_start_date_field', types: ['DATE'], required: false },
-    { key: 'project_planned_end_date', elementId: 'project_planned_end_date_field', types: ['DATE'], required: false }
+    { key: 'project_planned_end_date', elementId: 'project_planned_end_date_field', types: ['DATE'], required: false },
+    { key: 'milestone1_date', elementId: 'milestone1_date_field', types: ['DATE'], required: false },
+    { key: 'milestone1_label', elementId: 'milestone1_label_field', types: ['SINGLE_LINE_TEXT'], required: false },
+    { key: 'milestone2_date', elementId: 'milestone2_date_field', types: ['DATE'], required: false },
+    { key: 'milestone2_label', elementId: 'milestone2_label_field', types: ['SINGLE_LINE_TEXT'], required: false },
+    { key: 'milestone3_date', elementId: 'milestone3_date_field', types: ['DATE'], required: false },
+    { key: 'milestone3_label', elementId: 'milestone3_label_field', types: ['SINGLE_LINE_TEXT'], required: false },
+    { key: 'milestone4_date', elementId: 'milestone4_date_field', types: ['DATE'], required: false },
+    { key: 'milestone4_label', elementId: 'milestone4_label_field', types: ['SINGLE_LINE_TEXT'], required: false }
   ];
 
   function showMessage(text, type) {
