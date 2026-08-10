@@ -1,0 +1,18 @@
+{
+  "name": "kintone-ganttchart-plugin",
+  "version": "1.0.0",
+  "private": true,
+  "description": "kintone plugin that switches an app's record list view into a Gantt chart",
+  "scripts": {
+    "bundle": "esbuild src/desktop.js --bundle --format=iife --outfile=plugin/js/desktop.js && cat node_modules/frappe-gantt/dist/frappe-gantt.css src/desktop.css > plugin/css/desktop.css",
+    "build": "npm run bundle && kintone-plugin-packer --out dist/plugin.zip plugin",
+    "build:ppk": "npm run bundle && kintone-plugin-packer --ppk private.ppk --out dist/plugin.zip plugin"
+  },
+  "devDependencies": {
+    "@kintone/plugin-packer": "^9.1.2",
+    "esbuild": "^0.28.1"
+  },
+  "dependencies": {
+    "frappe-gantt": "^1.2.2"
+  }
+}

@@ -1,0 +1,206 @@
+:root{--g-arrow-color: #1f2937;--g-bar-color: #fff;--g-bar-border: #fff;--g-tick-color-thick: #ededed;--g-tick-color: #f3f3f3;--g-actions-background: #f3f3f3;--g-border-color: #ebeff2;--g-text-muted: #7c7c7c;--g-text-light: #fff;--g-text-dark: #171717;--g-progress-color: #dbdbdb;--g-handle-color: #37352f;--g-weekend-label-color: #dcdce4;--g-expected-progress: #c4c4e9;--g-header-background: #fff;--g-row-color: #fdfdfd;--g-row-border-color: #c7c7c7;--g-today-highlight: #37352f;--g-popup-actions: #ebeff2;--g-weekend-highlight-color: #f7f7f7}html[data-theme=dark]{--g-arrow-color: #e5e5e5;--g-bar-color: #2a2a2a;--g-bar-border: #3a3a3a;--g-tick-color-thick: #1a1a1a;--g-tick-color: #0a0a0a;--g-actions-background: #1a1a1a;--g-border-color: #2a2a2a;--g-text-muted: #999999;--g-text-light: #ffffff;--g-text-dark: #f5f5f5;--g-progress-color: #4a4a4a;--g-handle-color: #d0d0d0;--g-weekend-label-color: #3a3a3a;--g-expected-progress: #5a5a5a;--g-header-background: #0a0a0a;--g-row-color: #141414;--g-row-border-color: #2a2a2a;--g-today-highlight: #999999;--g-popup-actions: #1a1a1a;--g-weekend-highlight-color: #0f0f0f}.gantt-container{line-height:14.5px;position:relative;overflow:auto;font-size:12px;height:var(--gv-grid-height);width:100%;border-radius:8px;isolation:isolate}.gantt-container .popup-wrapper{position:absolute;top:0;left:0;background:var(--g-header-background);box-shadow:0 10px 24px -3px #0003;padding:10px;border-radius:5px;width:max-content;z-index:1000}.gantt-container .popup-wrapper .title{margin-bottom:2px;color:var(--g-text-dark);font-size:.85rem;font-weight:650;line-height:15px}.gantt-container .popup-wrapper .subtitle{color:var(--g-text-dark);font-size:.8rem;margin-bottom:5px}.gantt-container .popup-wrapper .details{color:var(--g-text-muted);font-size:.7rem}.gantt-container .popup-wrapper .actions{margin-top:10px;margin-left:3px}.gantt-container .popup-wrapper .action-btn{border:none;padding:5px 8px;background-color:var(--g-popup-actions);border-right:1px solid var(--g-border-color)}.gantt-container .popup-wrapper .action-btn:hover{filter:brightness(97%)}.gantt-container .popup-wrapper .action-btn:first-child{border-top-left-radius:4px;border-bottom-left-radius:4px}.gantt-container .popup-wrapper .action-btn:last-child{border-right:none;border-top-right-radius:4px;border-bottom-right-radius:4px}.gantt-container .grid-header{height:calc(var(--gv-lower-header-height) + var(--gv-upper-header-height) + 10px);background-color:var(--g-header-background);position:sticky;top:0;left:0;border-bottom:1px solid var(--g-row-border-color);z-index:1000}.gantt-container .lower-text,.gantt-container .upper-text{text-anchor:middle}.gantt-container .upper-header{height:var(--gv-upper-header-height)}.gantt-container .lower-header{height:var(--gv-lower-header-height)}.gantt-container .lower-text{font-size:12px;position:absolute;width:calc(var(--gv-column-width) * .8);height:calc(var(--gv-lower-header-height) * .8);margin:0 calc(var(--gv-column-width) * .1);align-content:center;text-align:center;color:var(--g-text-muted)}.gantt-container .upper-text{position:absolute;width:fit-content;font-weight:500;font-size:14px;color:var(--g-text-dark);height:calc(var(--gv-lower-header-height) * .66)}.gantt-container .current-upper{position:sticky;left:0!important;padding-left:17px;background:var(--g-header-background)}.gantt-container .side-header{position:sticky;top:0;right:0;float:right;z-index:1000;line-height:20px;font-weight:400;width:max-content;margin-left:auto;padding-right:10px;padding-top:10px;background:var(--g-header-background);display:flex}.gantt-container .side-header *{transition-property:background-color;transition-timing-function:cubic-bezier(.4,0,.2,1);transition-duration:.15s;background-color:var(--g-actions-background);border-radius:.5rem;border:none;padding:5px 8px;color:var(--g-text-dark);font-size:14px;letter-spacing:.02em;font-weight:420;box-sizing:content-box;margin-right:5px}.gantt-container .side-header *:last-child{margin-right:0}.gantt-container .side-header *:hover{filter:brightness(97.5%)}.gantt-container .side-header select{width:60px;padding-top:2px;padding-bottom:2px}.gantt-container .side-header select:focus{outline:none}.gantt-container .date-range-highlight{background-color:var(--g-progress-color);border-radius:12px;height:calc(var(--gv-lower-header-height) - 6px);top:calc(var(--gv-upper-header-height) + 5px);position:absolute}.gantt-container .current-highlight{position:absolute;background:var(--g-today-highlight);width:1px;z-index:999}.gantt-container .current-ball-highlight{position:absolute;background:var(--g-today-highlight);z-index:1001;border-radius:50%}.gantt-container .current-date-highlight{background:var(--g-today-highlight);color:var(--g-text-light);border-radius:5px}.gantt-container .holiday-label{position:absolute;top:0;left:0;opacity:0;z-index:1000;background:var(--g-weekend-label-color);border-radius:5px;padding:2px 5px}.gantt-container .holiday-label.show{opacity:100}.gantt-container .extras{position:sticky;left:0}.gantt-container .extras .adjust{position:absolute;left:8px;top:calc(var(--gv-grid-height) - 60px);background-color:var(--g-actions-background);color:var(--g-text-light);border:none;padding:8px;border-radius:3px}.gantt-container .hide{display:none}.gantt{user-select:none;-webkit-user-select:none;position:absolute}.gantt .grid-background{fill:none}.gantt .grid-row{fill:var(--g-row-color)}.gantt .row-line{stroke:var(--g-border-color)}.gantt .tick{stroke:var(--g-tick-color);stroke-width:.4}.gantt .tick.thick{stroke:var(--g-tick-color-thick);stroke-width:.7}.gantt .arrow{fill:none;stroke:var(--g-arrow-color);stroke-width:1.5}.gantt .bar-wrapper .bar{fill:var(--g-bar-color);stroke:var(--g-bar-border);stroke-width:0;transition:stroke-width .3s ease}.gantt .bar-progress{fill:var(--g-progress-color);border-radius:4px}.gantt .bar-expected-progress{fill:var(--g-expected-progress)}.gantt .bar-invalid{fill:transparent;stroke:var(--g-bar-border);stroke-width:1;stroke-dasharray:5}:is(.gantt .bar-invalid)~.bar-label{fill:var(--g-text-light)}.gantt .bar-label{fill:var(--g-text-dark);dominant-baseline:central;font-family:Helvetica;font-size:13px;font-weight:400}.gantt .bar-label.big{fill:var(--g-text-dark);text-anchor:start}.gantt .handle{fill:var(--g-handle-color);opacity:0;transition:opacity .3s ease}.gantt .handle.active,.gantt .handle.visible{cursor:ew-resize;opacity:1}.gantt .handle.progress{fill:var(--g-text-muted)}.gantt .bar-wrapper{cursor:pointer}.gantt .bar-wrapper .bar{outline:1px solid var(--g-row-border-color);border-radius:3px}.gantt .bar-wrapper:hover .bar{transition:transform .3s ease}.gantt .bar-wrapper:hover .date-range-highlight{display:block}.gantt .grid-column{fill:transparent;pointer-events:all}.gantt .grid-column:hover{fill:var(--g-weekend-highlight-color);transition:fill .1s ease}
+#gantt-chart-plugin-root {
+  padding: 16px 24px;
+  margin-bottom: 16px;
+  box-sizing: border-box;
+  background: #fff;
+  border-bottom: 1px solid #e0e0e0;
+}
+
+.gantt-plugin-notice {
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border-radius: 4px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.gantt-plugin-notice--info {
+  background: #e8f0fe;
+  color: #1a4ba0;
+  border: 1px solid #c3d7f5;
+}
+
+.gantt-plugin-notice--warning {
+  background: #fff8e1;
+  color: #8a6d00;
+  border: 1px solid #f5e2a3;
+}
+
+.gantt-plugin-notice--error {
+  background: #fdecea;
+  color: #b3261e;
+  border: 1px solid #f5c6c3;
+}
+
+.gantt-plugin-container {
+  width: 100%;
+  display: flex;
+  /* Default (stretch) cross-sizes every flex item to the tallest one's
+     hypothetical size - but a flex item with overflow != visible on
+     either axis (like .gantt-plugin-scroll's overflow-x: auto below) is
+     allowed to shrink below its own content height in that computation,
+     which showed up as the chart getting a few px shorter than its real
+     content and growing its own vertical scrollbar. flex-start makes
+     every child size to its own natural content height instead, so
+     neither side gets stretched or shrunk by the other. */
+  align-items: flex-start;
+  border: 1px solid #e0e0e0;
+  border-radius: 4px;
+  background: #fff;
+  /* Frappe Gantt sizes its own SVG exactly to its content (container_height:
+     "auto"), so this is flat extra room in the box regardless of how many
+     task rows are in it - not a per-row change. */
+  padding-bottom: 50px;
+}
+
+.gantt-plugin-empty {
+  padding: 40px 16px;
+  text-align: center;
+  color: #888;
+  font-size: 14px;
+}
+
+/* Fixed left-hand column (No/カードタイトル/タスクNo/タスク名), outside
+   the chart's own scroll area so it stays put while the timeline scrolls
+   horizontally. Row heights/positions are set inline per-row from
+   measured DOM in buildLabelsColumn() (desktop.js). */
+.gantt-plugin-labels {
+  position: relative;
+  flex: 0 0 auto;
+  width: 350px;
+  box-sizing: border-box;
+  border-right: 1px solid #e0e0e0;
+  /* Row/header heights are measured from Frappe's actual rendered DOM
+     (see buildLabelsColumn() in desktop.js) rather than predicted from
+     constants, and each row is positioned independently (position:
+     absolute, top set inline per-row) from its own bar's measured
+     position - not stacked from a shared offset. Clip rather than let a
+     row's content silently grow past its declared height and overlap
+     neighboring rows (kintone's page-level font/line-height isn't reset
+     here, so it can inherit something taller than this plugin expects). */
+  overflow: hidden;
+}
+
+.gantt-plugin-labels-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.gantt-plugin-labels-row--header {
+  font-weight: bold;
+  font-size: 12px;
+  color: #666;
+  background: #fafafa;
+  border-bottom: 1px solid #e0e0e0;
+  box-sizing: border-box;
+}
+
+.gantt-plugin-labels-cell {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  padding: 0 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: #333;
+  box-sizing: border-box;
+}
+
+.gantt-plugin-labels-cell--no {
+  width: 40px;
+  flex: 0 0 auto;
+  color: #888;
+}
+
+.gantt-plugin-labels-cell--title {
+  /* flex-basis:0 (not auto) so this column's width comes purely from its
+     grow share of the row, never from its own text's content size - an
+     empty cell (P-ID/プロジェクト suppressed on a repeat row, see
+     buildLabelsColumn()) would otherwise get a smaller flex-basis than a
+     same-row sibling with real text, pulling every fixed-width column
+     after it left compared to the row above. */
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.gantt-plugin-labels-cell--task-no {
+  width: 76px;
+  flex: 0 0 auto;
+  color: #888;
+}
+
+.gantt-plugin-labels-cell--task-name {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.gantt-plugin-scroll {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+/* Frappe Gantt bar tuning: plan (予定) bars are teal, actual (実績) bars
+   are amber, so the two adjacent rows per record are easy to tell apart. */
+.gantt-task-plan .bar-wrapper,
+.gantt-task-actual .bar-wrapper {
+  cursor: pointer;
+}
+
+.gantt-task-plan .bar {
+  fill: #9fd3c7;
+  stroke: #3a7ca5;
+}
+
+.gantt-task-plan .bar-progress {
+  fill: #3a7ca5;
+}
+
+.gantt-task-plan .bar-label {
+  fill: #222;
+}
+
+.gantt-task-actual .bar {
+  fill: #f5c99b;
+  stroke: #c9791c;
+}
+
+.gantt-task-actual .bar-progress {
+  fill: #c9791c;
+}
+
+.gantt-task-actual .bar-label {
+  fill: #222;
+}
+
+/* Custom popup content (see popup() callback in desktop.js) */
+.gantt-popup-title {
+  font-weight: bold;
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+
+.gantt-popup-row {
+  font-size: 12px;
+  color: #444;
+  margin-bottom: 2px;
+}
+
+.gantt-popup-label {
+  color: #888;
+  margin-right: 4px;
+}
+
+.gantt-popup-hint {
+  font-size: 11px;
+  color: #999;
+  margin-top: 6px;
+  border-top: 1px solid #eee;
+  padding-top: 4px;
+}

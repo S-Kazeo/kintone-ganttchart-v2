@@ -1,0 +1,697 @@
+import Gantt from 'frappe-gantt';
+// frappe-gantt's package.json "exports" only exposes "." (JS), not a CSS
+// subpath, so its CSS can't be pulled in via `import` here - the build
+// script concatenates node_modules/frappe-gantt/dist/frappe-gantt.css and
+// ./desktop.css into plugin/css/desktop.css directly instead (see
+// package.json's "bundle" script).
+
+var PLUGIN_ID = kintone.$PLUGIN_ID;
+var shared = window.GanttChartPluginShared;
+
+var ROOT_ID = 'gantt-chart-plugin-root';
+var NOTICE_ID = 'gantt-chart-plugin-notice';
+var CONTAINER_ID = 'gantt-chart-plugin-container';
+var PAGE_SIZE = 500;
+
+// Row-sizing options passed to Frappe Gantt, pinned explicitly (rather than
+// left as its library defaults) because the fixed left-hand label column
+// built in renderChart() below has to line its own rows up with these same
+// numbers using plain CSS heights - Frappe Gantt has no built-in left-side
+// label column, so this is the one place this plugin does its own layout
+// arithmetic instead of leaving it entirely to the library. If any of these
+// change, GANTT_ROW_HEIGHT/GANTT_LABELS_HEADER_HEIGHT below still hold,
+// since they're derived from the same constants.
+var GANTT_BAR_HEIGHT = 30;
+var GANTT_ROW_PADDING = 26;
+var GANTT_LOWER_HEADER_HEIGHT = 30;
+var GANTT_UPPER_HEADER_HEIGHT = 45;
+// Matches Frappe's own header_height formula (update_view_scale() in
+// frappe-gantt): lower + upper + a fixed 10px it adds internally.
+var GANTT_HEADER_HEIGHT = GANTT_LOWER_HEADER_HEIGHT + GANTT_UPPER_HEADER_HEIGHT + 10;
+var GANTT_ROW_HEIGHT = GANTT_BAR_HEIGHT + GANTT_ROW_PADDING;
+// Matches Frappe's own first-bar-top formula (compute_y() in frappe-gantt):
+// header_height + padding/2. Every row after the first is exactly
+// GANTT_ROW_HEIGHT further down, so a fixed row height from here on lines
+// up on its own.
+var GANTT_LABELS_HEADER_HEIGHT = GANTT_HEADER_HEIGHT + GANTT_ROW_PADDING / 2;
+
+var DEFAULT_FIELD_CODES = shared.DEFAULT_FIELD_CODES;
+var escapeHtml = shared.escapeHtml;
+var formatApiError = shared.formatApiError;
+
+var currentRenderToken = 0;
+
+var DEFAULT_VIEW_MODE = 'Week';
+var VIEW_MODE_STORAGE_KEY_PREFIX = 'ganttChartPlugin.viewMode.';
+
+// The view mode (Day/Week/Month/Year) the user last picked from Frappe
+// Gantt's own dropdown. renderChart() re-creates the Gantt instance from
+// scratch on every render (e.g. a stray duplicate app.record.index.show
+// firing) - without remembering this, each rebuild would silently reset
+// to a hardcoded default, which looks like the view mode "changing
+// itself". null means "not loaded from localStorage yet for this app" -
+// it's lazily filled in by loadViewMode() the first time renderChart()
+// runs, since appId isn't known any earlier than that.
+var lastViewMode = null;
+
+function loadViewMode(appId) {
+  try {
+    return localStorage.getItem(VIEW_MODE_STORAGE_KEY_PREFIX + appId) || DEFAULT_VIEW_MODE;
+  } catch (e) {
+    // Storage disabled (private browsing, cookies blocked, etc.) - fall
+    // back to the hardcoded default rather than breaking the chart.
+    return DEFAULT_VIEW_MODE;
+  }
+}
+
+function saveViewMode(appId, viewMode) {
+  try {
+    localStorage.setItem(VIEW_MODE_STORAGE_KEY_PREFIX + appId, viewMode);
+  } catch (e) {
+    // Ignore - just means the choice won't survive a reload this time.
+  }
+}
+
+// Only defaults to DEFAULT_FIELD_CODES when the plugin has never been
+// configured at all (key entirely absent). Once saved, an explicit ''
+// (e.g. "(使用しない)") is respected instead of being coerced back to the
+// default - otherwise there'd be no way to turn an optional field off.
+function resolveOptionalField(savedConfig, key) {
+  return Object.prototype.hasOwnProperty.call(savedConfig, key + '_field')
+    ? savedConfig[key + '_field']
+    : DEFAULT_FIELD_CODES[key];
+}
+
+function getResolvedConfig() {
+  var savedConfig = kintone.plugin.app.getConfig(PLUGIN_ID) || {};
+  var fieldCodes = {};
+
+  ['title', 'start', 'end', 'progress'].forEach(function(key) {
+    fieldCodes[key] = savedConfig[key + '_field'] || DEFAULT_FIELD_CODES[key];
+  });
+
+  fieldCodes.number = resolveOptionalField(savedConfig, 'number');
+  fieldCodes.task_number = resolveOptionalField(savedConfig, 'task_number');
+  fieldCodes.task_name = resolveOptionalField(savedConfig, 'task_name');
+  fieldCodes.actual_start = resolveOptionalField(savedConfig, 'actual_start');
+  fieldCodes.actual_end = resolveOptionalField(savedConfig, 'actual_end');
+
+  return fieldCodes;
+}
+
+function isValidDateString(value) {
+  var match = typeof value === 'string' && /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) {
+    return false;
+  }
+  var year = parseInt(match[1], 10);
+  var month = parseInt(match[2], 10);
+  var day = parseInt(match[3], 10);
+  if (month < 1 || month > 12) {
+    return false;
+  }
+  // Days in `month` for `year`, computed without relying on JS Date's
+  // lenient day-of-month rollover (e.g. new Date('2024-02-30') silently
+  // becomes March 1 instead of failing).
+  var daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return day >= 1 && day <= daysInMonth;
+}
+
+function isValidDateRange(startValue, endValue) {
+  if (!startValue || !endValue || !isValidDateString(startValue) || !isValidDateString(endValue)) {
+    return false;
+  }
+  var start = new Date(startValue);
+  var end = new Date(endValue);
+  if (end < start) {
+    return false;
+  }
+  // Frappe Gantt itself silently drops (logging only a console.error, so
+  // nothing a user would ever see) any task whose span exceeds 10 years -
+  // see setup_tasks() in frappe-gantt. Matching that limit here means a
+  // record can never end up in the left label column with no bar to show
+  // for it in the chart, which is exactly what happened without this:
+  // the record was accepted here, then rejected by Frappe with no visible
+  // explanation.
+  var months = (end.getFullYear() - start.getFullYear()) * 12 + (end.getMonth() - start.getMonth());
+  if (end.getDate() < start.getDate()) {
+    months--;
+  }
+  return months / 12 <= 10;
+}
+
+function parseProgress(value) {
+  var num = parseFloat(value);
+  if (isNaN(num)) {
+    return 0;
+  }
+  return Math.min(100, Math.max(0, num));
+}
+
+function getFieldValue(record, fieldCode) {
+  if (!fieldCode || !record[fieldCode]) {
+    return undefined;
+  }
+  return record[fieldCode].value;
+}
+
+function buildFieldsParam(fieldCodes, includeActualFields) {
+  var fields = ['$id', fieldCodes.title, fieldCodes.start, fieldCodes.end, fieldCodes.progress];
+  if (includeActualFields) {
+    fields.push(fieldCodes.actual_start, fieldCodes.actual_end);
+  }
+  if (fieldCodes.number) {
+    fields.push(fieldCodes.number);
+  }
+  if (fieldCodes.task_number) {
+    fields.push(fieldCodes.task_number);
+  }
+  if (fieldCodes.task_name) {
+    fields.push(fieldCodes.task_name);
+  }
+  var unique = [];
+  fields.forEach(function(f) {
+    if (f && unique.indexOf(f) === -1) {
+      unique.push(f);
+    }
+  });
+  return unique;
+}
+
+function fetchAllRecords(appId, fieldCodes, includeActualFields) {
+  var fields = buildFieldsParam(fieldCodes, includeActualFields);
+  var allRecords = [];
+
+  // Page by "$id > lastId" rather than offset/limit: kintone's REST API
+  // rejects offset + limit beyond 10000, which an offset-based loop would
+  // hit (and abort the whole fetch) on apps with more than ~10000 records.
+  function fetchPage(lastId) {
+    var query = (lastId === null ? '' : '$id > ' + lastId + ' ') + 'order by $id asc limit ' + PAGE_SIZE;
+    return new Promise(function(resolve, reject) {
+      kintone.api(
+        kintone.api.url('/k/v1/records.json', true),
+        'GET',
+        { app: appId, query: query, fields: fields },
+        function(resp) {
+          resolve(resp.records);
+        },
+        function(err) {
+          reject(err);
+        }
+      );
+    }).then(function(records) {
+      allRecords = allRecords.concat(records);
+      if (records.length === PAGE_SIZE) {
+        return fetchPage(records[records.length - 1].$id.value);
+      }
+      return allRecords;
+    });
+  }
+
+  return fetchPage(null);
+}
+
+function fetchAllRecordsWithFallback(appId, fieldCodes) {
+  var wantsActualFields = !!(fieldCodes.actual_start && fieldCodes.actual_end);
+  if (!wantsActualFields) {
+    return fetchAllRecords(appId, fieldCodes, false).then(function(records) {
+      return { records: records, actualFieldsUnavailable: false };
+    });
+  }
+
+  return fetchAllRecords(appId, fieldCodes, true)
+    .then(function(records) {
+      return { records: records, actualFieldsUnavailable: false };
+    })
+    .catch(function(err) {
+      // Most likely cause: fieldCodes.actual_start/actual_end name a field
+      // that doesn't exist on this app - e.g. the default codes were never
+      // actually created there, or the config was upgraded to add these
+      // before the app's fields were. Retry once without those fields so
+      // the chart still renders (plan bars only) instead of failing
+      // outright; buildTasks() already treats a missing actual_start/
+      // actual_end field code as "no actual bar for this record".
+      console.error(
+        '[GanttChartPlugin] Failed to fetch records with actual-date fields, retrying without them.',
+        err
+      );
+      return fetchAllRecords(appId, fieldCodes, false).then(function(records) {
+        return { records: records, actualFieldsUnavailable: true };
+      });
+    });
+}
+
+// One record can put up to two adjacent rows on the chart: a "plan" bar
+// (start/end) and, when actual_start/actual_end are configured and valid,
+// an "actual" bar right below it.
+function makeTask(kind, recordId, noLabel, displayName, taskNoLabel, taskName, startValue, endValue, progress) {
+  var kindLabel = kind === 'actual' ? '実績' : '予定';
+  return {
+    id: 'record-' + recordId + '-' + kind,
+    name: kindLabel + ': ' + displayName,
+    // Unprefixed title/task fields - for the left-side label column (see
+    // renderChart), only shown for 'plan' rows, but kept on both so the
+    // two rows for one record always agree.
+    cardTitle: displayName,
+    noLabel: noLabel,
+    taskNoLabel: taskNoLabel,
+    taskName: taskName,
+    start: startValue,
+    end: endValue,
+    progress: progress,
+    custom_class: 'gantt-task-' + kind,
+    kind: kind,
+    recordId: recordId
+  };
+}
+
+// Converts a kintone record list into Frappe Gantt's tasks array format.
+function buildTasks(records, fieldCodes) {
+  var tasks = [];
+  var skippedCount = 0;
+  var actualSkippedCount = 0;
+  var actualConfigured = !!(fieldCodes.actual_start && fieldCodes.actual_end);
+
+  records.forEach(function(record) {
+    var startValue = getFieldValue(record, fieldCodes.start);
+    var endValue = getFieldValue(record, fieldCodes.end);
+
+    // The plan bar is the primary schedule for the row; without it
+    // there's nothing meaningful to chart, so the whole record is skipped.
+    if (!isValidDateRange(startValue, endValue)) {
+      skippedCount++;
+      return;
+    }
+
+    var titleValue = getFieldValue(record, fieldCodes.title);
+    var recordId = record.$id.value;
+    var displayName = titleValue ? String(titleValue) : '(タイトル未設定 #' + recordId + ')';
+    var progress = parseProgress(getFieldValue(record, fieldCodes.progress));
+    var numberValue = fieldCodes.number ? getFieldValue(record, fieldCodes.number) : undefined;
+    // Falls back to the record ID both when the "No" field isn't
+    // configured at all and when this particular record just has no
+    // value in it (e.g. a NUMBER field left blank).
+    var noLabel = numberValue !== undefined && numberValue !== null && numberValue !== '' ? String(numberValue) : String(recordId);
+    // Unlike "No" above, タスクNo/タスク名 have no fallback - they're
+    // distinct, optional identifiers for the task itself (as opposed to
+    // the record/card), so an unconfigured or blank value just shows
+    // as an empty cell rather than substituting the record ID or title.
+    var taskNumberValue = fieldCodes.task_number ? getFieldValue(record, fieldCodes.task_number) : undefined;
+    var taskNoLabel = taskNumberValue !== undefined && taskNumberValue !== null ? String(taskNumberValue) : '';
+    var taskNameValue = fieldCodes.task_name ? getFieldValue(record, fieldCodes.task_name) : undefined;
+    var taskName = taskNameValue !== undefined && taskNameValue !== null ? String(taskNameValue) : '';
+
+    tasks.push(makeTask('plan', recordId, noLabel, displayName, taskNoLabel, taskName, startValue, endValue, progress));
+
+    if (!actualConfigured) {
+      // Actual-date tracking isn't set up for this app at all (config left
+      // blank, or the fields don't exist) - there's nothing to report
+      // per-record, so don't count these as "skipped".
+      return;
+    }
+
+    var actualStartValue = getFieldValue(record, fieldCodes.actual_start);
+    var actualEndValue = getFieldValue(record, fieldCodes.actual_end);
+
+    if (actualStartValue && !actualEndValue) {
+      // 実績終了日が未入力でも実績開始日があれば帯を出す。終了日は予定終了日で代用する。
+      actualEndValue = endValue;
+    }
+
+    if (isValidDateRange(actualStartValue, actualEndValue)) {
+      tasks.push(makeTask('actual', recordId, noLabel, displayName, taskNoLabel, taskName, actualStartValue, actualEndValue, progress));
+    } else {
+      actualSkippedCount++;
+    }
+  });
+
+  return { tasks: tasks, skippedCount: skippedCount, actualSkippedCount: actualSkippedCount };
+}
+
+function setNotice(noticeEl, text, type) {
+  if (!text) {
+    noticeEl.style.display = 'none';
+    noticeEl.textContent = '';
+    noticeEl.className = 'gantt-plugin-notice';
+    return;
+  }
+  noticeEl.textContent = text;
+  noticeEl.className = 'gantt-plugin-notice gantt-plugin-notice--' + (type || 'info');
+  noticeEl.style.display = 'block';
+}
+
+function getHeaderSpace() {
+  try {
+    return kintone.app.getHeaderSpace();
+  } catch (e) {
+    return null;
+  }
+}
+
+function findRecordListTable() {
+  // kintone.app.getHeaderSpace() is not reliably positioned above the
+  // native record list in every kintone view (empirically it can render
+  // *below* the list table/pager). The list itself, however, is always a
+  // real <table> element, so anchor on that directly instead of guessing
+  // about kintone's header layout.
+  return document.querySelector('table');
+}
+
+function removeExistingRoot() {
+  var existing = document.getElementById(ROOT_ID);
+  if (existing && existing.parentNode) {
+    existing.parentNode.removeChild(existing);
+  }
+}
+
+function mountRoot() {
+  removeExistingRoot();
+
+  var root = document.createElement('div');
+  root.id = ROOT_ID;
+
+  var notice = document.createElement('div');
+  notice.id = NOTICE_ID;
+  notice.className = 'gantt-plugin-notice';
+  notice.style.display = 'none';
+
+  var container = document.createElement('div');
+  container.id = CONTAINER_ID;
+  container.className = 'gantt-plugin-container';
+
+  root.appendChild(notice);
+  root.appendChild(container);
+
+  var mounted = false;
+
+  // Preferred: insert directly above the real list <table>, so the chart
+  // ends up above it and the table stays below, regardless of where
+  // kintone positions the header space relative to the list.
+  var table = findRecordListTable();
+  if (table && table.parentNode) {
+    try {
+      table.parentNode.insertBefore(root, table);
+      mounted = true;
+    } catch (e) {
+      console.error('[GanttChartPlugin] Failed to mount before the record list table.', e);
+    }
+  }
+
+  if (!mounted) {
+    var headerSpace = getHeaderSpace();
+    if (headerSpace) {
+      try {
+        headerSpace.appendChild(root);
+        mounted = true;
+      } catch (e) {
+        console.error('[GanttChartPlugin] Failed to mount into the header space.', e);
+      }
+    }
+  }
+
+  if (!mounted) {
+    document.body.appendChild(root);
+  }
+
+  return root;
+}
+
+function openRecordDetail(appId, recordId) {
+  location.href = '/k/' + appId + '/show#record=' + recordId;
+}
+
+// Fixed left-hand column listing No/カードタイトル/タスクNo/タスク名 for
+// each plan row (actual rows are left blank, per spec). Frappe Gantt has
+// no such column itself, so this is a plain, separate HTML block placed
+// outside
+// the chart's own horizontally-scrolling area.
+//
+// Row heights are NOT predicted from the GANTT_* constants passed into
+// Frappe - they're measured directly from Frappe's own just-rendered DOM
+// (svgHost, already attached to the document by the time this runs) via
+// getBoundingClientRect(). Predicting them from the constants alone
+// assumes this plugin's own CSS (font, line-height, box-sizing, browser
+// zoom, whatever kintone's page itself contributes) produces pixel values
+// that agree with Frappe's - which held up in headless-browser checks but
+// still came out visibly off on the real site. Measuring the real chart
+// and matching to it sidesteps needing that assumption to hold at all.
+function buildLabelsColumn(tasks, svgHost) {
+  var svgHostTop = svgHost.getBoundingClientRect().top;
+  var gridHeaderEl = svgHost.querySelector('.grid-header');
+  var gridRowEl = svgHost.querySelector('.grid-row');
+  var barEls = svgHost.querySelectorAll('.bar-wrapper');
+  var headerHeightPx = gridHeaderEl ? gridHeaderEl.getBoundingClientRect().height : GANTT_HEADER_HEIGHT;
+  var rowHeightPx = gridRowEl ? gridRowEl.getBoundingClientRect().height : GANTT_ROW_HEIGHT;
+
+  var labelsEl = document.createElement('div');
+  labelsEl.className = 'gantt-plugin-labels';
+
+  var headerRow = document.createElement('div');
+  headerRow.className = 'gantt-plugin-labels-row gantt-plugin-labels-row--header';
+  headerRow.style.top = '0px';
+  headerRow.style.height = headerHeightPx + 'px';
+  headerRow.innerHTML =
+    '<span class="gantt-plugin-labels-cell gantt-plugin-labels-cell--no">P-ID</span>' +
+    '<span class="gantt-plugin-labels-cell gantt-plugin-labels-cell--title">プロジェクト</span>' +
+    '<span class="gantt-plugin-labels-cell gantt-plugin-labels-cell--task-no">タスクNo</span>' +
+    '<span class="gantt-plugin-labels-cell gantt-plugin-labels-cell--task-name">タスク名</span>';
+  labelsEl.appendChild(headerRow);
+
+  var maxBottomPx = headerHeightPx;
+  // Tracks the P-ID of the last plan row that actually printed P-ID/
+  // プロジェクト, so consecutive plan rows sharing the same P-ID only show
+  // it once (blank on repeats) until it changes. Starts at a sentinel no
+  // real noLabel value can equal, so the very first plan row always prints.
+  var previousPrintedNoLabel;
+
+  tasks.forEach(function(task, i) {
+    var row = document.createElement('div');
+    row.className = 'gantt-plugin-labels-row';
+
+    // Each row is positioned from ITS OWN bar's just-measured location,
+    // centered on it - not stacked below the row before it. A single row
+    // (e.g. the first, with an unusually short/label-heavy bar) landing
+    // at an unexpected position used to drag every row after it out of
+    // alignment too, because they were all stacked as an unbroken flow
+    // starting from a shared, single measured offset. Positioning each
+    // one independently means a quirk in one row's measurement can only
+    // ever affect that one row.
+    var barEl = barEls[i];
+    var rowTopPx;
+    if (barEl) {
+      var barRect = barEl.getBoundingClientRect();
+      var barCenterPx = barRect.top + barRect.height / 2 - svgHostTop;
+      rowTopPx = barCenterPx - rowHeightPx / 2;
+    } else {
+      // No bar rendered for this task (shouldn't normally happen - see
+      // isValidDateRange()'s 10-year cap - but fall back to simple
+      // stacking rather than leaving the row with no position at all).
+      rowTopPx = headerHeightPx + i * rowHeightPx;
+    }
+
+    row.style.top = rowTopPx + 'px';
+    row.style.height = rowHeightPx + 'px';
+    maxBottomPx = Math.max(maxBottomPx, rowTopPx + rowHeightPx);
+
+    if (task.kind === 'plan') {
+      var showNoAndTitle = task.noLabel !== previousPrintedNoLabel;
+      previousPrintedNoLabel = task.noLabel;
+      row.innerHTML =
+        '<span class="gantt-plugin-labels-cell gantt-plugin-labels-cell--no">' +
+        (showNoAndTitle ? escapeHtml(task.noLabel) : '') +
+        '</span>' +
+        '<span class="gantt-plugin-labels-cell gantt-plugin-labels-cell--title">' +
+        (showNoAndTitle ? escapeHtml(task.cardTitle) : '') +
+        '</span>' +
+        '<span class="gantt-plugin-labels-cell gantt-plugin-labels-cell--task-no">' +
+        escapeHtml(task.taskNoLabel) +
+        '</span>' +
+        '<span class="gantt-plugin-labels-cell gantt-plugin-labels-cell--task-name">' +
+        escapeHtml(task.taskName) +
+        '</span>';
+    }
+    labelsEl.appendChild(row);
+  });
+
+  // Rows are position:absolute (see .gantt-plugin-labels-row CSS), which
+  // like Frappe's own position:absolute SVG (see CLAUDE.md's pitfalls
+  // log) doesn't contribute to the parent's height on its own - set it
+  // explicitly from the furthest row bottom actually placed above.
+  labelsEl.style.height = maxBottomPx + 'px';
+
+  return labelsEl;
+}
+
+function renderChart(containerEl, tasks, appId) {
+  containerEl.innerHTML = '';
+
+  if (tasks.length === 0) {
+    var emptyMessage = document.createElement('div');
+    emptyMessage.className = 'gantt-plugin-empty';
+    emptyMessage.textContent = '表示できるタスクがありません。';
+    containerEl.appendChild(emptyMessage);
+    return;
+  }
+
+  var scrollEl = document.createElement('div');
+  scrollEl.className = 'gantt-plugin-scroll';
+  containerEl.appendChild(scrollEl);
+
+  var svgHost = document.createElement('div');
+  scrollEl.appendChild(svgHost);
+
+  if (lastViewMode === null) {
+    lastViewMode = loadViewMode(appId);
+  }
+
+  new Gantt(svgHost, tasks, {
+    view_mode: lastViewMode,
+    view_mode_select: true,
+    readonly: true,
+    popup_on: 'hover',
+    // Frappe formats month names via Intl.DateTimeFormat(language, {month:
+    // ...}), so 'ja' alone is enough to get "8月" instead of "August" in
+    // the Month/Week view headers - no custom date formatting needed.
+    language: 'ja',
+    // Pinned explicitly so the left label column built above can match
+    // these rows with plain CSS heights - see the GANTT_* comment above.
+    // The padding bump (default is 18) also gives Frappe's own
+    // self-computed container height enough room to reliably clear the
+    // last row's bar - with the default, the last row was sometimes
+    // clipped by Frappe's own inner container. Padding feeds both that
+    // height calculation and the row spacing, so bumping it (rather than
+    // fighting Frappe's CSS, which broke the chart entirely - its SVG is
+    // position:absolute, so forcing the container to height:auto
+    // collapsed it to nothing) keeps the two consistent.
+    bar_height: GANTT_BAR_HEIGHT,
+    padding: GANTT_ROW_PADDING,
+    lower_header_height: GANTT_LOWER_HEADER_HEIGHT,
+    upper_header_height: GANTT_UPPER_HEADER_HEIGHT,
+    on_view_change: function(viewMode) {
+      lastViewMode = viewMode.name;
+      saveViewMode(appId, lastViewMode);
+    },
+    on_click: function(task) {
+      openRecordDetail(appId, task.recordId);
+    },
+    popup: function(ctx) {
+      var task = ctx.task;
+      var periodLabel = task.kind === 'actual' ? '実績期間:' : '予定期間:';
+      return (
+        '<div class="gantt-popup-title">' + escapeHtml(task.name) + '</div>' +
+        '<div class="gantt-popup-row"><span class="gantt-popup-label">' +
+        periodLabel +
+        '</span> ' +
+        escapeHtml(task.start) +
+        ' 〜 ' +
+        escapeHtml(task.end) +
+        '</div>' +
+        '<div class="gantt-popup-row"><span class="gantt-popup-label">進捗:</span> ' +
+        task.progress +
+        '%</div>' +
+        '<div class="gantt-popup-hint">クリックで明細画面を開けます</div>'
+      );
+    }
+  });
+
+  // Built after new Gantt() above so it can measure the chart's own
+  // just-rendered header/row heights instead of predicting them - see the
+  // comment on buildLabelsColumn(). containerEl is already attached to the
+  // document (mountRoot() ran before renderChart() was called), so
+  // getBoundingClientRect() inside it returns real, final values here.
+  containerEl.insertBefore(buildLabelsColumn(tasks, svgHost), scrollEl);
+}
+
+function renderGanttView(appId, fieldCodes) {
+  var token = ++currentRenderToken;
+
+  var root;
+  try {
+    root = mountRoot();
+  } catch (e) {
+    console.error('[GanttChartPlugin] Failed to mount the gantt chart root.', e);
+    return;
+  }
+
+  var noticeEl = document.getElementById(NOTICE_ID);
+  var containerEl = document.getElementById(CONTAINER_ID);
+
+  setNotice(noticeEl, 'ガントチャートを読み込み中です...', 'info');
+
+  fetchAllRecordsWithFallback(appId, fieldCodes)
+    .then(function(fetchResult) {
+      if (token !== currentRenderToken) {
+        return;
+      }
+
+      var records = fetchResult.records;
+      // When actual_start/actual_end got dropped from the fetch (they
+      // don't exist on this app), buildTasks() must not try to read them
+      // off the fetched records either - clearing just those two field
+      // codes makes it treat actual-date tracking as unconfigured, the
+      // same as when the admin leaves the config fields blank.
+      var buildFieldCodes = fetchResult.actualFieldsUnavailable
+        ? Object.assign({}, fieldCodes, { actual_start: '', actual_end: '' })
+        : fieldCodes;
+      var result = buildTasks(records, buildFieldCodes);
+
+      try {
+        renderChart(containerEl, result.tasks, appId);
+      } catch (e) {
+        console.error('[GanttChartPlugin] Failed to render the gantt chart.', e);
+        setNotice(
+          noticeEl,
+          'ガントチャートの描画に失敗しました。設定画面のフィールド指定をご確認ください。',
+          'error'
+        );
+        return;
+      }
+
+      var noticeLines = [];
+      if (result.skippedCount > 0) {
+        noticeLines.push(
+          '開始日・終了日が未入力(または不正な日付形式)のため、' +
+            result.skippedCount +
+            '件のレコードをガントチャートに表示していません。'
+        );
+      }
+      if (fetchResult.actualFieldsUnavailable) {
+        noticeLines.push(
+          '実績開始日(' +
+            fieldCodes.actual_start +
+            ')・実績終了日(' +
+            fieldCodes.actual_end +
+            ')のフィールドがこのアプリに見つからないため、実績の帯は表示していません。プラグインの設定を確認してください。'
+        );
+      } else if (result.actualSkippedCount > 0) {
+        noticeLines.push(
+          '実績開始日・実績終了日が未入力(または不正な日付形式)のため、' +
+            result.actualSkippedCount +
+            '件は実績の帯を表示していません。'
+        );
+      }
+      setNotice(noticeEl, noticeLines.join(' '), noticeLines.length > 0 ? 'warning' : 'info');
+    })
+    .catch(function(err) {
+      if (token !== currentRenderToken) {
+        return;
+      }
+      console.error('[GanttChartPlugin] Failed to fetch records.', err);
+      setNotice(
+        noticeEl,
+        'レコードの取得に失敗しました。アクセス権限やネットワーク状況をご確認のうえ、画面を再読み込みしてください。' + formatApiError(err),
+        'error'
+      );
+    });
+}
+
+kintone.events.on('app.record.index.show', function(event) {
+  try {
+    var fieldCodes = getResolvedConfig();
+    var appId = event.appId || kintone.app.getId();
+    renderGanttView(appId, fieldCodes);
+  } catch (e) {
+    console.error('[GanttChartPlugin] Unexpected error while initializing the gantt chart.', e);
+  }
+  return event;
+});

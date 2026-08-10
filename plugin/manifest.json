@@ -1,0 +1,31 @@
+{
+  "manifest_version": 1,
+  "version": 1,
+  "type": "APP",
+  "name": {
+    "en": "Gantt Chart Plugin",
+    "ja": "Gantt Chart Plugin"
+  },
+  "description": {
+    "en": "Switches the app's record list screen into a Gantt chart view built from task records.",
+    "ja": "アプリのレコード一覧画面を、タスクレコードから生成したガントチャート表示に切り替えます。"
+  },
+  "icon": "icon.png",
+  "desktop": {
+    "js": [
+      "js/shared-defaults.js",
+      "js/desktop.js"
+    ],
+    "css": [
+      "css/desktop.css"
+    ]
+  },
+  "config": {
+    "html": "html/config.html",
+    "js": [
+      "js/shared-defaults.js",
+      "js/config.js"
+    ],
+    "css": []
+  }
+}

@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>Gantt Chart Plugin - 設定</title>
+<style>
+  body {
+    font-family: "Segoe UI", "Hiragino Kaku Gothic ProN", Meiryo, sans-serif;
+    color: #333;
+    margin: 24px;
+  }
+  h1 {
+    font-size: 18px;
+    border-bottom: 1px solid #ddd;
+    padding-bottom: 8px;
+  }
+  .field-row {
+    display: flex;
+    align-items: center;
+    margin-bottom: 16px;
+  }
+  .field-row label {
+    width: 200px;
+    font-weight: bold;
+    flex-shrink: 0;
+  }
+  .field-row select {
+    width: 320px;
+    padding: 6px;
+    font-size: 14px;
+  }
+  .field-hint {
+    margin-left: 12px;
+    color: #888;
+    font-size: 12px;
+  }
+  #message {
+    margin: 12px 0;
+    padding: 10px 12px;
+    border-radius: 4px;
+    display: none;
+  }
+  #message.error {
+    display: block;
+    background: #fdecea;
+    color: #b3261e;
+    border: 1px solid #f5c6c3;
+  }
+  #message.info {
+    display: block;
+    background: #e8f0fe;
+    color: #1a4ba0;
+    border: 1px solid #c3d7f5;
+  }
+  #message.warning {
+    display: block;
+    background: #fff8e1;
+    color: #8a6d00;
+    border: 1px solid #f5e2a3;
+    white-space: pre-line;
+  }
+  .actions {
+    margin-top: 24px;
+    padding-top: 16px;
+    border-top: 1px solid #ddd;
+  }
+  .actions button {
+    padding: 8px 24px;
+    font-size: 14px;
+    margin-right: 8px;
+    cursor: pointer;
+  }
+  #save_button {
+    background: #3a7ca5;
+    color: #fff;
+    border: 1px solid #2f6688;
+    border-radius: 4px;
+  }
+  #cancel_button {
+    background: #fff;
+    color: #333;
+    border: 1px solid #ccc;
+    border-radius: 4px;
+  }
+</style>
+</head>
+<body>
+  <h1>Gantt Chart Plugin 設定</h1>
+  <p>ガントチャート表示に使用するフィールドを選択してください。フィールド一覧はこのアプリのフィールド設定から自動取得されます。</p>
+
+  <div id="message"></div>
+
+  <form id="config_form">
+    <div class="field-row">
+      <label for="number_field">No (number)</label>
+      <select id="number_field" name="number_field"></select>
+      <span class="field-hint">レコード番号・数値・文字列1行フィールド(任意。左固定列のNo欄に表示。未設定・未入力の場合はレコードIDを表示)</span>
+    </div>
+    <div class="field-row">
+      <label for="title_field">カードタイトル (title)</label>
+      <select id="title_field" name="title_field"></select>
+      <span class="field-hint">文字列1行フィールド。バーのラベル、左固定列のカードタイトル欄に使用</span>
+    </div>
+    <div class="field-row">
+      <label for="task_number_field">タスクNo (task_number)</label>
+      <select id="task_number_field" name="task_number_field"></select>
+      <span class="field-hint">レコード番号・数値・文字列1行フィールド(任意。左固定列のタスクNo欄に表示)</span>
+    </div>
+    <div class="field-row">
+      <label for="task_name_field">タスク名 (task_name)</label>
+      <select id="task_name_field" name="task_name_field"></select>
+      <span class="field-hint">文字列1行フィールド(任意。左固定列のタスク名欄に表示)</span>
+    </div>
+    <div class="field-row">
+      <label for="start_field">開始日 (start)</label>
+      <select id="start_field" name="start_field"></select>
+      <span class="field-hint">日付フィールド</span>
+    </div>
+    <div class="field-row">
+      <label for="end_field">終了日 (end)</label>
+      <select id="end_field" name="end_field"></select>
+      <span class="field-hint">日付フィールド</span>
+    </div>
+    <div class="field-row">
+      <label for="actual_start_field">実績開始日 (actual_start)</label>
+      <select id="actual_start_field" name="actual_start_field"></select>
+      <span class="field-hint">日付フィールド(任意。使用しない場合は実績の帯を表示しません)</span>
+    </div>
+    <div class="field-row">
+      <label for="actual_end_field">実績終了日 (actual_end)</label>
+      <select id="actual_end_field" name="actual_end_field"></select>
+      <span class="field-hint">日付フィールド(任意。使用しない場合は実績の帯を表示しません。未入力のレコードは予定終了日を代用します)</span>
+    </div>
+    <div class="field-row">
+      <label for="progress_field">進捗率 (progress)</label>
+      <select id="progress_field" name="progress_field"></select>
+      <span class="field-hint">数値フィールド(0〜100)</span>
+    </div>
+
+    <div class="actions">
+      <button type="submit" id="save_button">保存</button>
+      <button type="button" id="cancel_button">キャンセル</button>
+    </div>
+  </form>
+</body>
+</html>

@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>Gantt Chart Plugin 仕様書</title>
+<style>
+  @page { size: A4; margin: 14mm; }
+  * { box-sizing: border-box; }
+  body {
+    font-family: "Noto Sans JP", "Hiragino Sans", "Yu Gothic", sans-serif;
+    color: #222;
+    font-size: 10.5pt;
+    line-height: 1.6;
+    margin: 0;
+  }
+  .eyebrow {
+    font-size: 9pt;
+    letter-spacing: 0.12em;
+    color: #666;
+    text-transform: uppercase;
+  }
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    border-bottom: 2px solid #222;
+    padding-bottom: 8px;
+    margin-bottom: 10px;
+  }
+  header .title-block h1 {
+    font-size: 20pt;
+    margin: 2px 0 4px 0;
+  }
+  header .title-block p {
+    margin: 0;
+    color: #444;
+    font-size: 10pt;
+    max-width: 90mm;
+  }
+  header .meta-box {
+    text-align: right;
+    font-size: 9pt;
+    color: #333;
+    line-height: 1.8;
+  }
+  header .meta-box b {
+    display: inline-block;
+    width: 24mm;
+    text-align: left;
+    color: #888;
+    font-weight: normal;
+  }
+  .summary {
+    font-size: 10pt;
+    color: #333;
+    margin-bottom: 14px;
+  }
+  .columns {
+    display: flex;
+    gap: 8mm;
+  }
+  .col-left { flex: 1.15; }
+  .col-right { flex: 1; }
+  h2.section {
+    font-size: 10pt;
+    letter-spacing: 0.05em;
+    color: #222;
+    border-bottom: 1px solid #ccc;
+    padding-bottom: 3px;
+    margin: 0 0 8px 0;
+  }
+  .feature-row {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 8px;
+    align-items: flex-start;
+  }
+  .tag {
+    flex: 0 0 auto;
+    background: #eee;
+    color: #333;
+    font-size: 8pt;
+    padding: 2px 6px;
+    border-radius: 3px;
+    white-space: nowrap;
+  }
+  .feature-row p {
+    margin: 0;
+    font-size: 9.5pt;
+  }
+  ol.prep {
+    margin: 0 0 14px 0;
+    padding-left: 18px;
+    font-size: 9.5pt;
+  }
+  ol.prep li { margin-bottom: 4px; }
+  table.config {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 9pt;
+    margin-bottom: 14px;
+  }
+  table.config th, table.config td {
+    border-bottom: 1px solid #ddd;
+    text-align: left;
+    padding: 4px 4px;
+    vertical-align: top;
+  }
+  table.config th {
+    color: #888;
+    font-weight: normal;
+    font-size: 8pt;
+  }
+  ul.limits {
+    font-size: 9pt;
+    margin: 0 0 10px 0;
+    padding-left: 16px;
+  }
+  ul.limits li { margin-bottom: 4px; }
+  footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    border-top: 1px solid #ccc;
+    margin-top: 14px;
+    padding-top: 8px;
+  }
+  footer .files {
+    font-size: 8pt;
+    color: #444;
+    font-family: monospace;
+    line-height: 1.6;
+  }
+  footer .swatches {
+    text-align: right;
+    font-size: 8pt;
+    color: #666;
+  }
+  footer .swatch-row { display: flex; gap: 3px; justify-content: flex-end; margin-bottom: 3px; }
+  footer .swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+  footer .repo-line {
+    font-size: 8pt;
+    color: #999;
+    margin-top: 6px;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="title-block">
+    <div class="eyebrow">KINTONE プラグイン仕様書</div>
+    <h1>Gantt Chart Plugin</h1>
+    <p>アプリのレコード一覧画面の上部に、タスクレコードのバー表示によるガントチャートを追加表示する一覧画面プラグイン</p>
+  </div>
+  <div class="meta-box">
+    <div><b>manifest</b>v1</div>
+    <div><b>package</b>1.0.0</div>
+    <div><b>type</b>APP</div>
+    <div><b>event</b>app.record.index.show</div>
+  </div>
+</header>
+
+<p class="summary">
+  本プラグインは、kintoneアプリのレコード一覧画面の上部に、タスクレコード1件を「予定」「実績」最大2本のバーとして表示するシンプルなガントチャートを追加表示します。標準のレコード一覧テーブルはそのまま残ります。
+  文字列1行(カードタイトル)・日付(予定開始日/予定終了日)・日付(実績開始日/実績終了日、任意)・数値(進捗率)のフィールドを対象とし、親子(WBS)階層は扱いません。
+  バーは表示専用で、クリックすると対象レコードの明細画面に遷移します。
+  対応するフィールドコードは設定画面で自由に選択できるため、同じフィールドタイプを備えた任意のアプリに流用できます。
+</p>
+
+<div class="columns">
+  <div class="col-left">
+    <h2 class="section">◆ 機能</h2>
+
+    <div class="feature-row">
+      <span class="tag">ガントチャート追加表示</span>
+      <p>標準のレコード一覧テーブルはそのまま残し、その上部にガントチャートを描画する。</p>
+    </div>
+    <div class="feature-row">
+      <span class="tag">予定・実績バー</span>
+      <p>カードタイトルフィールドの値をラベルとして、予定開始日〜予定終了日の期間を1本目のバー(予定)で表示する。実績開始日が入力されているレコードは、その直下にもう1本(実績)を並べて表示する。実績終了日が未入力の場合は予定終了日を代用する。</p>
+    </div>
+    <div class="feature-row">
+      <span class="tag">左固定列</span>
+      <p>チャート左端に、P-ID(レコード番号)・プロジェクト(カードタイトル)・タスクNo・タスク名を表示する固定列を設ける。予定の行にのみ表示し、実績の行には表示しない。チャートの横スクロールには追従せず常に表示される。タスクNo・タスク名は任意項目で、未設定・未入力の場合は空欄になる。直前の行と同じP-IDが連続する間は、2行目以降のP-ID・プロジェクト欄を空欄にし、値が変わったら再び表示する(同じプロジェクトに属する複数タスクをまとめて見やすくするため)。</p>
+    </div>
+    <div class="feature-row">
+      <span class="tag">進捗表示</span>
+      <p>進捗率フィールド(0〜100)の値をバー内の塗りつぶしとして反映する。</p>
+    </div>
+    <div class="feature-row">
+      <span class="tag">ポップアップ表示</span>
+      <p>バーにマウスを重ねると開くポップアップに、タスク名・期間(予定/実績)・進捗を表示する。</p>
+    </div>
+    <div class="feature-row">
+      <span class="tag">明細画面遷移</span>
+      <p>バーをクリックすると、対象レコードの明細画面(/k/{アプリID}/show#record={レコードID})に遷移する。</p>
+    </div>
+    <div class="feature-row">
+      <span class="tag">表示単位切替</span>
+      <p>画面上部のドロップダウンから Day/Week/Month/Year の表示単位を切り替えられる(Frappe Gantt標準機能)。ユーザーが選んだ表示単位はブラウザの再読み込み後も保持される。ヘッダーの月名は日本語(例: 8月)で表示する(language: 'ja')。</p>
+    </div>
+    <div class="feature-row">
+      <span class="tag">全件取得</span>
+      <p>kintone REST API を $id カーソルでページングし、10,000件を超えるアプリでも全レコードを取得する。</p>
+    </div>
+
+    <h2 class="section">◆ 処理フロー／計算例</h2>
+    <p style="font-size:9.5pt; margin:0 0 8px 0;">
+      一覧画面表示(app.record.index.show)→ 設定値(フィールドマッピング)を取得 →
+      REST API(GET /k/v1/records.json)で $id 昇順・500件ずつページングして全レコードを取得
+      (実績日フィールドが対象アプリに存在しない場合は、実績日を除いて自動的に再取得し予定バーのみで継続) →
+      レコードごとに予定開始日・予定終了日を検証(未入力・不正な日付形式・期間10年超のものは対象外とし件数のみ集計) →
+      有効なレコードごとに予定バーのタスクを1件生成し、実績開始日・実績終了日が有効なら直下にもう1件、実績バーのタスクも追加生成
+      (実績開始日のみ入力の場合は実績終了日に予定終了日を代用) →
+      Frappe Gantt のタスク配列として表示専用(readonly)で描画 → 描画後の実DOM(ヘッダー・行・各バー)を実測し、
+      左固定列の各行を対応する帯の位置に個別配置 → 対象外件数がある場合は画面上部に注記表示。
+    </p>
+  </div>
+
+  <div class="col-right">
+    <h2 class="section">◆ アプリ側の準備</h2>
+    <ol class="prep">
+      <li>対象アプリに、文字列1行(カードタイトル)・日付(予定開始日)・日付(予定終了日)・数値(進捗率、0〜100)を用意する。実績を扱う場合は日付(実績開始日)・日付(実績終了日)も追加する。P-ID・タスクNo・タスク名も表示したい場合は、それぞれに対応する既存フィールド(レコード番号・数値・文字列1行など)を用意する。</li>
+      <li>アプリの設定からプラグインを追加し、設定画面で各フィールドに対応するフィールドコードを選択して保存する(No・タスクNo・タスク名・実績日は任意)。</li>
+    </ol>
+
+    <h2 class="section">◆ 設定画面</h2>
+    <table class="config">
+      <colgroup><col width="26%"><col width="28%"><col width="46%"></colgroup>
+      <tr><th>項目</th><th>型</th><th>説明</th></tr>
+      <tr><td>No(number)</td><td>レコード番号/数値/文字列1行(任意)</td><td>左固定列のP-ID欄に表示。既定値は number。未設定・未入力の場合はレコードIDを表示</td></tr>
+      <tr><td>カードタイトル(title)</td><td>文字列1行</td><td>バーのラベル、左固定列のプロジェクト欄に使用。既定値は title</td></tr>
+      <tr><td>タスクNo(task_number)</td><td>レコード番号/数値/文字列1行(任意)</td><td>左固定列のタスクNo欄に表示。既定値は task_number。未設定・未入力の場合は空欄</td></tr>
+      <tr><td>タスク名(task_name)</td><td>文字列1行(任意)</td><td>左固定列のタスク名欄に表示。既定値は task_name。未設定・未入力の場合は空欄</td></tr>
+      <tr><td>予定開始日(start)</td><td>日付</td><td>予定バーの開始位置。既定値は start</td></tr>
+      <tr><td>予定終了日(end)</td><td>日付</td><td>予定バーの終了位置。既定値は end</td></tr>
+      <tr><td>実績開始日(actual_start)</td><td>日付(任意)</td><td>実績バーの開始位置。既定値は actual_start。未設定なら実績バー非表示</td></tr>
+      <tr><td>実績終了日(actual_end)</td><td>日付(任意)</td><td>実績バーの終了位置。既定値は actual_end。フィールド自体を未設定にすると実績バー非表示。個々のレコードで未入力の場合は予定終了日を代用</td></tr>
+      <tr><td>進捗率(progress)</td><td>数値</td><td>バー内の進捗表示(0〜100)。既定値は progress</td></tr>
+    </table>
+    <p style="font-size:8pt;color:#888;margin-top:-8px;">
+      フィールド一覧は GET /k/v1/app/form/fields から動的取得し、設定は kintone.plugin.app.setConfig() で保存する。
+      既定の actual_start / actual_end がアプリに存在しない場合は、実績日を除いて自動的に再取得し、予定バーのみで表示を継続する。
+      任意項目は、初回設定時に既定のフィールドコードが存在しなくても候補が1つ以上あれば自動的に選択される(保存済みの明示的な「(使用しない)」は上書きしない)。
+    </p>
+
+    <h2 class="section">◆ 既知の制限</h2>
+    <ul class="limits">
+      <li>親子(WBS)階層には対応していない。レコード1件が予定・実績最大2本の独立したタスクバーとなる。</li>
+      <li>予定開始日・予定終了日が未入力、日付として不正な値、または期間が10年を超えるレコードはガントチャートに表示されず、件数のみ画面上部に注記される(Frappe Gantt自体が10年超のタスクを描画対象外にするため、このプラグイン側の判定もそれに合わせている)。実績開始日のみ入力されていて実績終了日が未入力の場合は、予定終了日を代用して実績バーを表示する。</li>
+      <li>バーは表示専用(readonly)で、ドラッグによる日付編集はできない(過去に実装していたが不具合の原因になりやすく削除した)。日付の変更はレコードの明細・編集画面から行う。</li>
+      <li>対象アプリに文字列1行・日付・数値の各フィールドタイプが存在しない場合、対応する設定項目は選択できない。</li>
+      <li>左固定列(P-ID/プロジェクト/タスクNo/タスク名)の幅は固定で、収まらない文字列は末尾を省略表示(...)する。各行の位置・高さは計算式ではなく、Frappe Gantt描画後の実DOM(ヘッダー・行・各バー)を実測して個別配置している。</li>
+      <li>担当者の表示機能は過去に提供していたが、表示不具合のため廃止した。必要な場合は要件を見直したうえで再実装を検討する。</li>
+    </ul>
+  </div>
+</div>
+
+<footer>
+  <div class="files">
+    ファイル構成<br>
+    plugin/manifest.json<br>
+    plugin/js/desktop.js<br>
+    plugin/js/shared-defaults.js<br>
+    plugin/js/config.js<br>
+    plugin/html/config.html<br>
+    plugin/css/desktop.css
+  </div>
+  <div class="swatches">
+    <div class="repo-line">
+      S-Kazeo/kintone-ganttchart<br>2026-08-07 作成
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>

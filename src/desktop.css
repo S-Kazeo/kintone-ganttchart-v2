@@ -1,0 +1,205 @@
+#gantt-chart-plugin-root {
+  padding: 16px 24px;
+  margin-bottom: 16px;
+  box-sizing: border-box;
+  background: #fff;
+  border-bottom: 1px solid #e0e0e0;
+}
+
+.gantt-plugin-notice {
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border-radius: 4px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.gantt-plugin-notice--info {
+  background: #e8f0fe;
+  color: #1a4ba0;
+  border: 1px solid #c3d7f5;
+}
+
+.gantt-plugin-notice--warning {
+  background: #fff8e1;
+  color: #8a6d00;
+  border: 1px solid #f5e2a3;
+}
+
+.gantt-plugin-notice--error {
+  background: #fdecea;
+  color: #b3261e;
+  border: 1px solid #f5c6c3;
+}
+
+.gantt-plugin-container {
+  width: 100%;
+  display: flex;
+  /* Default (stretch) cross-sizes every flex item to the tallest one's
+     hypothetical size - but a flex item with overflow != visible on
+     either axis (like .gantt-plugin-scroll's overflow-x: auto below) is
+     allowed to shrink below its own content height in that computation,
+     which showed up as the chart getting a few px shorter than its real
+     content and growing its own vertical scrollbar. flex-start makes
+     every child size to its own natural content height instead, so
+     neither side gets stretched or shrunk by the other. */
+  align-items: flex-start;
+  border: 1px solid #e0e0e0;
+  border-radius: 4px;
+  background: #fff;
+  /* Frappe Gantt sizes its own SVG exactly to its content (container_height:
+     "auto"), so this is flat extra room in the box regardless of how many
+     task rows are in it - not a per-row change. */
+  padding-bottom: 50px;
+}
+
+.gantt-plugin-empty {
+  padding: 40px 16px;
+  text-align: center;
+  color: #888;
+  font-size: 14px;
+}
+
+/* Fixed left-hand column (No/カードタイトル/タスクNo/タスク名), outside
+   the chart's own scroll area so it stays put while the timeline scrolls
+   horizontally. Row heights/positions are set inline per-row from
+   measured DOM in buildLabelsColumn() (desktop.js). */
+.gantt-plugin-labels {
+  position: relative;
+  flex: 0 0 auto;
+  width: 350px;
+  box-sizing: border-box;
+  border-right: 1px solid #e0e0e0;
+  /* Row/header heights are measured from Frappe's actual rendered DOM
+     (see buildLabelsColumn() in desktop.js) rather than predicted from
+     constants, and each row is positioned independently (position:
+     absolute, top set inline per-row) from its own bar's measured
+     position - not stacked from a shared offset. Clip rather than let a
+     row's content silently grow past its declared height and overlap
+     neighboring rows (kintone's page-level font/line-height isn't reset
+     here, so it can inherit something taller than this plugin expects). */
+  overflow: hidden;
+}
+
+.gantt-plugin-labels-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.gantt-plugin-labels-row--header {
+  font-weight: bold;
+  font-size: 12px;
+  color: #666;
+  background: #fafafa;
+  border-bottom: 1px solid #e0e0e0;
+  box-sizing: border-box;
+}
+
+.gantt-plugin-labels-cell {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  padding: 0 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: #333;
+  box-sizing: border-box;
+}
+
+.gantt-plugin-labels-cell--no {
+  width: 40px;
+  flex: 0 0 auto;
+  color: #888;
+}
+
+.gantt-plugin-labels-cell--title {
+  /* flex-basis:0 (not auto) so this column's width comes purely from its
+     grow share of the row, never from its own text's content size - an
+     empty cell (P-ID/プロジェクト suppressed on a repeat row, see
+     buildLabelsColumn()) would otherwise get a smaller flex-basis than a
+     same-row sibling with real text, pulling every fixed-width column
+     after it left compared to the row above. */
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.gantt-plugin-labels-cell--task-no {
+  width: 76px;
+  flex: 0 0 auto;
+  color: #888;
+}
+
+.gantt-plugin-labels-cell--task-name {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.gantt-plugin-scroll {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+/* Frappe Gantt bar tuning: plan (予定) bars are teal, actual (実績) bars
+   are amber, so the two adjacent rows per record are easy to tell apart. */
+.gantt-task-plan .bar-wrapper,
+.gantt-task-actual .bar-wrapper {
+  cursor: pointer;
+}
+
+.gantt-task-plan .bar {
+  fill: #9fd3c7;
+  stroke: #3a7ca5;
+}
+
+.gantt-task-plan .bar-progress {
+  fill: #3a7ca5;
+}
+
+.gantt-task-plan .bar-label {
+  fill: #222;
+}
+
+.gantt-task-actual .bar {
+  fill: #f5c99b;
+  stroke: #c9791c;
+}
+
+.gantt-task-actual .bar-progress {
+  fill: #c9791c;
+}
+
+.gantt-task-actual .bar-label {
+  fill: #222;
+}
+
+/* Custom popup content (see popup() callback in desktop.js) */
+.gantt-popup-title {
+  font-weight: bold;
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+
+.gantt-popup-row {
+  font-size: 12px;
+  color: #444;
+  margin-bottom: 2px;
+}
+
+.gantt-popup-label {
+  color: #888;
+  margin-right: 4px;
+}
+
+.gantt-popup-hint {
+  font-size: 11px;
+  color: #999;
+  margin-top: 6px;
+  border-top: 1px solid #eee;
+  padding-top: 4px;
+}
