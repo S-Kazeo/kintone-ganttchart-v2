@@ -1,14 +1,14 @@
 {
   "manifest_version": 1,
-  "version": 1,
+  "version": "2.0.0",
   "type": "APP",
   "name": {
-    "en": "Gantt Chart Plugin",
-    "ja": "Gantt Chart Plugin"
+    "en": "Gantt Chart Plugin v2 (Milestone & Project Bar Support)",
+    "ja": "Gantt Chart Plugin v2（マイルストーン・プロジェクト帯対応）"
   },
   "description": {
-    "en": "Switches the app's record list screen into a Gantt chart view built from task records.",
-    "ja": "アプリのレコード一覧画面を、タスクレコードから生成したガントチャート表示に切り替えます。"
+    "en": "Switches the app's record list screen into a Gantt chart view built from task records. This version adds milestone display (point events for tasks without a duration) and project-level aggregate bar display.",
+    "ja": "アプリのレコード一覧画面を、タスクレコードから生成したガントチャート表示に切り替えます。本バージョンではマイルストーン表示（期間を持たないタスクの点イベント表示）と、プロジェクト単位の集計帯表示に対応しました。"
   },
   "icon": "icon.png",
   "desktop": {
