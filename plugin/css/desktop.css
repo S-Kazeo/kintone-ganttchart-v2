@@ -179,26 +179,57 @@
   fill: #222;
 }
 
-/* プロジェクトマイルストーンの◆マーカー(drawProjectMilestoneOverlays()
-   in desktop.js)。Frappe Ganttのタスク/bar-wrapperの仕組みの外側で、
-   マイルストーン専用行(.gantt-task-project-milestones-row、プロジェクト
-   帯の直後の別行)の描画が終わった後にSVG要素として直接追加描画している
-   ため、frappe-gantt本体のCSS(.gantt .bar-wrapper .bar 等)とセレクタが
-   競合することは無く、単純な自前のクラス名だけで完結する。<polygon>その
-   もので◆形を作っているので、以前の(タスクとして描画していた頃の)実装
-   のような、正方形のrectをCSSで縮小・回転させる細工も不要になった。 */
-.gantt-plugin-milestone-overlay-layer {
-  /* レイヤー自身はクリックを素通りさせ、下にあるマイルストーン行(実際に
-     はほぼ透明)へのクリックを妨げない。個々のマーカー側で
-     pointer-events:autoに戻す。 */
-  pointer-events: none;
+/* Frappe Gantt 1.2.2 (the version pinned in package.json) has no built-in
+   type:'milestone' marker - this fakes a small ◆ by shrinking a normal
+   1-day .bar rect to a 16x16 square and rotating it 45deg. The selectors
+   below repeat ".bar-wrapper.gantt-task-milestone-*" (4 class selectors)
+   rather than the shorter ".gantt-task-milestone-* .bar" pattern used for
+   .gantt-task-plan/.gantt-task-actual colors above, because frappe-gantt's
+   own ".gantt .bar-wrapper .bar { fill: ...; stroke: ...; }" rule is
+   already 3 class selectors - a 2-selector override would lose to it on
+   specificity regardless of source order. translateY(7px) compensates for
+   the 30px row height (GANTT_BAR_HEIGHT) shrinking to a 16px square
+   ((30-16)/2=7), keeping the marker vertically centered in its row so
+   buildLabelsColumn()'s row measurement (based on the rendered
+   .bar-wrapper bounding box) still lines up with the label column - see
+   the "実機のフォント設定" pitfalls already logged in CLAUDE.md for why
+   this plugin measures rendered DOM instead of predicting pixel values. */
+.gantt .bar-wrapper.gantt-task-milestone-planned .bar,
+.gantt .bar-wrapper.gantt-task-milestone-actual .bar {
+  width: 16px;
+  height: 16px;
+  rx: 0;
+  ry: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: translateY(7px) rotate(45deg);
 }
 
-.gantt-plugin-project-milestone-marker {
+.gantt .bar-wrapper.gantt-task-milestone-planned .bar {
+  /* 未達成(枠のみ)。fill:none ではなく不透明な白にしているのは、SVGの
+     既定のヒットテスト(pointer-events: visiblePainted)は塗りつぶしが
+     無い領域をクリック/ホバー対象にしないため - fill:none だと◆の内側
+     でポップアップが開かなくなる。 */
+  fill: #fff;
+  stroke: #7a5ea8;
+  stroke-width: 2;
+}
+
+.gantt .bar-wrapper.gantt-task-milestone-actual .bar {
+  /* 達成(塗りつぶし) */
   fill: #7a5ea8;
-  stroke: #fff;
-  stroke-width: 1;
-  pointer-events: auto;
+  stroke: #7a5ea8;
+  stroke-width: 2;
+}
+
+.gantt .bar-wrapper.gantt-task-milestone-planned .bar-progress,
+.gantt .bar-wrapper.gantt-task-milestone-actual .bar-progress {
+  display: none;
+}
+
+.gantt-task-milestone-planned .bar-label,
+.gantt-task-milestone-actual .bar-label {
+  fill: #222;
 }
 
 /* プロジェクト全体期間の集計帯(makeProjectBandTask() in desktop.js)。
@@ -212,20 +243,6 @@
   stroke-width: 1.5;
   rx: 8;
   ry: 8;
-}
-
-/* マイルストーン専用行(makeProjectMilestonesRowTask() in desktop.js)。
-   プロジェクト帯とは別の行として、その直後に描画する。行自体のバーは
-   見せず(◆マーカーの位置合わせに必要な<rect>のx/y/width/height属性の
-   ためだけに存在する)、見えるのはdrawProjectMilestoneOverlays()が
-   重ねて描く◆だけにする。 */
-.gantt .bar-wrapper.gantt-task-project-milestones-row .bar {
-  fill: transparent;
-  stroke: none;
-}
-
-.gantt .bar-wrapper.gantt-task-project-milestones-row .bar-progress {
-  display: none;
 }
 
 .gantt .bar-wrapper.gantt-task-project .bar-progress {

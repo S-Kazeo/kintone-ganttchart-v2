@@ -13,15 +13,6 @@ var NOTICE_ID = 'gantt-chart-plugin-notice';
 var CONTAINER_ID = 'gantt-chart-plugin-container';
 var PAGE_SIZE = 500;
 
-// プロジェクト単位のマイルストーン(最大4組、date+labelのペア)。個々の
-// タスクの予定/実績日とは無関係の、プロジェクトマスタ側の目印を表示する
-// ための項目で、すべて任意。日付が入力されている組だけ◆形で表示する
-// (0〜4個、可変)。getResolvedConfig()/buildFieldsParam()/buildTasks()
-// の3箇所で同じ4組を扱うため、slot定義をここに集約する。
-var PROJECT_MILESTONE_SLOTS = [1, 2, 3, 4].map(function(n) {
-  return { dateKey: 'milestone' + n + '_date', labelKey: 'milestone' + n + '_label' };
-});
-
 // Row-sizing options passed to Frappe Gantt, pinned explicitly (rather than
 // left as its library defaults) because the fixed left-hand label column
 // built in renderChart() below has to line its own rows up with these same
@@ -104,18 +95,9 @@ function getResolvedConfig() {
   fieldCodes.task_name = resolveOptionalField(savedConfig, 'task_name');
   fieldCodes.actual_start = resolveOptionalField(savedConfig, 'actual_start');
   fieldCodes.actual_end = resolveOptionalField(savedConfig, 'actual_end');
+  fieldCodes.is_milestone = resolveOptionalField(savedConfig, 'is_milestone');
   fieldCodes.project_planned_start_date = resolveOptionalField(savedConfig, 'project_planned_start_date');
   fieldCodes.project_planned_end_date = resolveOptionalField(savedConfig, 'project_planned_end_date');
-  fieldCodes.project_id = resolveOptionalField(savedConfig, 'project_id');
-  PROJECT_MILESTONE_SLOTS.forEach(function(slot) {
-    fieldCodes[slot.dateKey] = resolveOptionalField(savedConfig, slot.dateKey);
-    fieldCodes[slot.labelKey] = resolveOptionalField(savedConfig, slot.labelKey);
-  });
-  // project_master_app_id isn't a field code (there is no per-app default
-  // to guess) - it's the literal kintone app ID of a separate "プロジェクト
-  // マスタ" app, typed directly into the config screen. See on_click in
-  // renderChart() for where this is used.
-  fieldCodes.project_master_app_id = savedConfig.project_master_app_id || '';
 
   return fieldCodes;
 }
@@ -176,28 +158,29 @@ function getFieldValue(record, fieldCode) {
   return record[fieldCode].value;
 }
 
-function buildFieldsParam(fieldCodes, includeActualFields, includeProjectFields) {
+// is_milestone is a kintone CHECK_BOX field (the standard kintone idiom for
+// a single on/off flag - there is no dedicated boolean field type), whose
+// value comes back as an array of the selected option labels. "ON" means
+// at least one option is selected; an empty array (or the field being
+// unconfigured/absent on this record) means "OFF".
+function isCheckboxOn(record, fieldCode) {
+  if (!fieldCode || !record[fieldCode]) {
+    return false;
+  }
+  var value = record[fieldCode].value;
+  return Array.isArray(value) ? value.length > 0 : !!value;
+}
+
+function buildFieldsParam(fieldCodes, includeActualFields, includeMilestoneField, includeProjectFields) {
   var fields = ['$id', fieldCodes.title, fieldCodes.start, fieldCodes.end, fieldCodes.progress];
   if (includeActualFields) {
     fields.push(fieldCodes.actual_start, fieldCodes.actual_end);
   }
+  if (includeMilestoneField) {
+    fields.push(fieldCodes.is_milestone);
+  }
   if (includeProjectFields) {
-    // プロジェクト帯(project_planned_start/end_date)がなければマイルスト
-    // ーン・project_idはそもそも描画されない(◆はプロジェクト帯の行に
-    // 重ねて描画するため、帯自体が無ければ描く場所が無い) - まとめて1つの
-    // バケットとして扱う。
     fields.push(fieldCodes.project_planned_start_date, fieldCodes.project_planned_end_date);
-    if (fieldCodes.project_id) {
-      fields.push(fieldCodes.project_id);
-    }
-    PROJECT_MILESTONE_SLOTS.forEach(function(slot) {
-      if (fieldCodes[slot.dateKey]) {
-        fields.push(fieldCodes[slot.dateKey]);
-      }
-      if (fieldCodes[slot.labelKey]) {
-        fields.push(fieldCodes[slot.labelKey]);
-      }
-    });
   }
   if (fieldCodes.number) {
     fields.push(fieldCodes.number);
@@ -217,8 +200,8 @@ function buildFieldsParam(fieldCodes, includeActualFields, includeProjectFields)
   return unique;
 }
 
-function fetchAllRecords(appId, fieldCodes, includeActualFields, includeProjectFields) {
-  var fields = buildFieldsParam(fieldCodes, includeActualFields, includeProjectFields);
+function fetchAllRecords(appId, fieldCodes, includeActualFields, includeMilestoneField, includeProjectFields) {
+  var fields = buildFieldsParam(fieldCodes, includeActualFields, includeMilestoneField, includeProjectFields);
   var allRecords = [];
 
   // Page by "$id > lastId" rather than offset/limit: kintone's REST API
@@ -252,30 +235,22 @@ function fetchAllRecords(appId, fieldCodes, includeActualFields, includeProjectF
 
 // Degrades in stages when the REST fetch fails because a configured field
 // code doesn't actually exist on this app. This matters most right after a
-// v1 -> v2 plugin upgrade: project_planned_start_date/project_planned_end_
-// date/project_id/milestone1_date..milestone4_label are brand-new optional
-// keys, so an app whose config was saved under v1 (and never re-opened)
-// has no saved value for them at all - getResolvedConfig() then falls back
-// to their hardcoded DEFAULT_FIELD_CODES guesses, which very likely don't
-// exist on that app. Without this fallback, every v1 app would fail to
-// fetch records at all the moment desktop.js is upgraded, even though
-// nothing about its actual (v1) configuration changed. Each stage drops
-// one more optional group and retries, converging on whichever fields
-// really exist:
-//   A. everything the config wants (actual + project bucket)
-//   B. drop the project bucket, keep actual (an app that already had
+// v1 -> v2 plugin upgrade: is_milestone / project_planned_start_date /
+// project_planned_end_date are brand-new optional keys, so an app whose
+// config was saved under v1 (and never re-opened) has no saved value for
+// them at all - getResolvedConfig() then falls back to their hardcoded
+// DEFAULT_FIELD_CODES guesses, which very likely don't exist on that app.
+// Without this fallback, every v1 app would fail to fetch records at all
+// the moment desktop.js is upgraded, even though nothing about its actual
+// (v1) configuration changed. Each stage drops one more optional group and
+// retries, converging on whichever fields really exist:
+//   A. everything the config wants (actual + milestone + project)
+//   B. drop milestone + project, keep actual (an app that already had
 //      actual_start/actual_end working under v1 keeps working under v2)
 //   C. drop actual too (the original, pre-v2 fallback level)
-// project_id/milestone1-4 are bundled into the same "project bucket" as
-// project_planned_start/end_date (rather than their own tier) because
-// they're only ever used together with the project band (see
-// maybeInsertProjectHeadRows in buildTasks) - none of them do anything
-// without it. The trade-off: if only one of these several fields has a
-// bad field code, this whole bucket drops together rather than degrading
-// field-by-field - accepted for simplicity; the resulting notice tells the
-// admin to check the config, which is where a bad code needs fixing anyway.
 function fetchAllRecordsWithFallback(appId, fieldCodes) {
   var wantsActualFields = !!(fieldCodes.actual_start && fieldCodes.actual_end);
+  var wantsMilestoneField = !!fieldCodes.is_milestone;
   var wantsProjectFields = !!(fieldCodes.project_planned_start_date && fieldCodes.project_planned_end_date);
 
   function dropActualToo(err) {
@@ -288,43 +263,46 @@ function fetchAllRecordsWithFallback(appId, fieldCodes) {
       '[GanttChartPlugin] Failed to fetch records with actual-date fields, retrying without them.',
       err
     );
-    return fetchAllRecords(appId, fieldCodes, false, false).then(function(records) {
+    return fetchAllRecords(appId, fieldCodes, false, false, false).then(function(records) {
       return {
         records: records,
         actualFieldsUnavailable: true,
+        milestoneFieldUnavailable: wantsMilestoneField,
         projectFieldsUnavailable: wantsProjectFields
       };
     });
   }
 
-  function dropProject(err) {
-    if (!wantsProjectFields) {
+  function dropMilestoneAndProject(err) {
+    if (!wantsMilestoneField && !wantsProjectFields) {
       return dropActualToo(err);
     }
     console.error(
-      '[GanttChartPlugin] Failed to fetch records with project fields, retrying without them.',
+      '[GanttChartPlugin] Failed to fetch records with milestone/project fields, retrying without them.',
       err
     );
-    return fetchAllRecords(appId, fieldCodes, wantsActualFields, false)
+    return fetchAllRecords(appId, fieldCodes, wantsActualFields, false, false)
       .then(function(records) {
         return {
           records: records,
           actualFieldsUnavailable: false,
-          projectFieldsUnavailable: true
+          milestoneFieldUnavailable: wantsMilestoneField,
+          projectFieldsUnavailable: wantsProjectFields
         };
       })
       .catch(dropActualToo);
   }
 
-  return fetchAllRecords(appId, fieldCodes, wantsActualFields, wantsProjectFields)
+  return fetchAllRecords(appId, fieldCodes, wantsActualFields, wantsMilestoneField, wantsProjectFields)
     .then(function(records) {
       return {
         records: records,
         actualFieldsUnavailable: false,
+        milestoneFieldUnavailable: false,
         projectFieldsUnavailable: false
       };
     })
-    .catch(dropProject);
+    .catch(dropMilestoneAndProject);
 }
 
 // One record can put up to two adjacent rows on the chart: a "plan" bar
@@ -351,15 +329,47 @@ function makeTask(kind, recordId, noLabel, displayName, taskNoLabel, taskName, s
   };
 }
 
+// A milestone record produces up to two ◆ markers instead of a plan/actual
+// bar pair: always one from `start` (the target date - drawn as an outline
+// per prepare_values() below since it isn't necessarily reached yet), and,
+// only when actual_start is present and valid, a second filled one from
+// actual_start (the date it was actually reached). kind is 'milestone-
+// planned' or 'milestone-actual' - distinct from the plain 'milestone'
+// name so it can be told apart from the (unrelated) 'plan'/'actual' kinds
+// used for normal tasks.
+function makeMilestoneTask(variant, recordId, noLabel, displayName, taskNoLabel, taskName, dateValue) {
+  var variantLabel = variant === 'actual' ? '実績マイルストーン' : '予定マイルストーン';
+  return {
+    id: 'record-' + recordId + '-milestone-' + variant,
+    name: variantLabel + ': ' + displayName,
+    cardTitle: displayName,
+    noLabel: noLabel,
+    taskNoLabel: taskNoLabel,
+    taskName: taskName,
+    // Same date for start/end: Gantt.setup_tasks() already treats an end
+    // date with no time component as "end of that same day" (bumps it by
+    // 24h), which is exactly how every other single-day bar in this chart
+    // already renders - no special-casing needed there. The visible ◆
+    // shape itself comes entirely from CSS (see .gantt-task-milestone-*
+    // in desktop.css), not from this 1-day span.
+    start: dateValue,
+    end: dateValue,
+    // 進捗率は使用しない(達成/未達成は日付の有無だけで表現する)。0にして
+    // おけば bar-progress の幅は0になり、CSSのdisplay:noneと合わせて
+    // 二重に隠れる。
+    progress: 0,
+    custom_class: 'gantt-task-milestone-' + variant,
+    kind: 'milestone-' + variant,
+    isMilestone: true,
+    recordId: recordId
+  };
+}
+
 // One row spanning a whole project's planned period, drawn once at the top
-// of each run of consecutive same-P-ID records (see
-// maybeInsertProjectHeadRows in buildTasks). This row is project-only - no
-// task-specific fields (taskNoLabel/taskName are always blank, progress is
-// always 0) are shown on it. Not tied to a single task record
-// (recordId: null); on_click in renderChart() instead navigates to the
-// project master app/record via projectMasterAppId/projectRecordId, when
-// both are configured and present.
-function makeProjectBandTask(noLabel, displayName, startValue, endValue, projectRecordId, projectMasterAppId) {
+// of each run of consecutive same-P-ID records (see maybeInsertProjectBand
+// below). Not tied to a single record (recordId: null), so on_click in
+// renderChart() must skip navigation for it.
+function makeProjectBandTask(noLabel, displayName, startValue, endValue) {
   return {
     id: 'project-band-' + noLabel,
     name: 'プロジェクト: ' + displayName,
@@ -373,179 +383,45 @@ function makeProjectBandTask(noLabel, displayName, startValue, endValue, project
     custom_class: 'gantt-task-project',
     kind: 'project',
     isProjectBand: true,
-    projectRecordId: projectRecordId,
-    projectMasterAppId: projectMasterAppId,
     recordId: null
   };
-}
-
-// A dedicated row (separate from, and drawn directly below, the project
-// band row - see maybeInsertProjectHeadRows) that exists only to host the
-// group's ◆ milestone markers, so the band and the milestones each get
-// their own row instead of sharing one. Spans the same start/end as the
-// project band so the ratio-based X positions drawProjectMilestoneOverlays
-// computes from THIS row's own rendered <rect> line up with what the band
-// above shows for the same dates. The row's own bar is invisible (see
-// .gantt-task-project-milestones-row in desktop.css) - only the overlaid
-// ◆ markers are meant to be seen on it.
-//
-// milestones is an array of up to 4 { date, label } entries (only the
-// slots with a valid date - see maybeInsertProjectHeadRows). renderChart()
-// draws them as a plain SVG overlay on top of this row's own rendered bar
-// after Frappe finishes rendering (see drawProjectMilestoneOverlays).
-function makeProjectMilestonesRowTask(noLabel, startValue, endValue, milestones) {
-  return {
-    id: 'project-milestones-row-' + noLabel,
-    name: 'マイルストーン',
-    cardTitle: '',
-    noLabel: noLabel,
-    taskNoLabel: '',
-    taskName: '',
-    start: startValue,
-    end: endValue,
-    progress: 0,
-    custom_class: 'gantt-task-project-milestones-row',
-    kind: 'project-milestones-row',
-    milestones: milestones,
-    recordId: null
-  };
-}
-
-// Compares two field values for sortRecordsForDisplay() below. Numeric-
-// aware (falls back to a plain string compare otherwise) because the P-ID
-// (fieldCodes.number) and タスクNo (fieldCodes.task_number) fields can be
-// RECORD_NUMBER/NUMBER *or* SINGLE_LINE_TEXT (all three are allowed field
-// types for them - see FIELD_SELECTORS in config.js) - a plain string
-// compare would sort "10" before "2".
-function compareSortValues(a, b) {
-  var aStr = a === undefined || a === null ? '' : String(a);
-  var bStr = b === undefined || b === null ? '' : String(b);
-  var aNum = aStr !== '' && !isNaN(Number(aStr)) ? Number(aStr) : null;
-  var bNum = bStr !== '' && !isNaN(Number(bStr)) ? Number(bStr) : null;
-  if (aNum !== null && bNum !== null) {
-    return aNum - bNum;
-  }
-  return aStr.localeCompare(bStr, 'ja');
-}
-
-// The chart must always display in P-ID(プロジェクトID) ascending, then
-// タスクNo ascending order - this also makes the P-ID grouping that
-// buildLabelsColumn() (左固定列の空欄化) and maybeInsertProjectBand()
-// (プロジェクト帯) both rely on hold unconditionally, instead of merely
-// happening to hold whenever kintone's $id fetch order already matched it.
-// Sorted client-side (rather than via the REST API's own "order by") so
-// fetchAllRecords()'s existing $id-cursor pagination - which every app
-// size (including >10,000 records) already depends on - never has to
-// change; also sidesteps kintone's query "order by" not supporting
-// relational operators on SINGLE_LINE_TEXT fields, which P-ID/タスクNo are
-// allowed to be.
-function sortRecordsForDisplay(records, fieldCodes) {
-  var withKeys = records.map(function(record, index) {
-    var numberValue = fieldCodes.number ? getFieldValue(record, fieldCodes.number) : undefined;
-    var pid = numberValue !== undefined && numberValue !== null && numberValue !== '' ? numberValue : record.$id.value;
-    var taskNo = fieldCodes.task_number ? getFieldValue(record, fieldCodes.task_number) : undefined;
-    return { record: record, pid: pid, taskNo: taskNo, index: index };
-  });
-  withKeys.sort(function(a, b) {
-    var pidCompare = compareSortValues(a.pid, b.pid);
-    if (pidCompare !== 0) {
-      return pidCompare;
-    }
-    var taskNoCompare = compareSortValues(a.taskNo, b.taskNo);
-    if (taskNoCompare !== 0) {
-      return taskNoCompare;
-    }
-    // Ties (same P-ID and same/blank タスクNo) keep their original fetch
-    // ($id ascending) order - Array.prototype.sort is stable, so returning
-    // the original index difference here is only needed because withKeys
-    // is a new array of wrapper objects, not the records themselves.
-    return a.index - b.index;
-  });
-  return withKeys.map(function(item) {
-    return item.record;
-  });
 }
 
 // Converts a kintone record list into Frappe Gantt's tasks array format.
 function buildTasks(records, fieldCodes) {
-  records = sortRecordsForDisplay(records, fieldCodes);
-
   var tasks = [];
   var skippedCount = 0;
   var actualSkippedCount = 0;
+  var milestoneSkippedCount = 0;
+  var milestoneActualSkippedCount = 0;
   var actualConfigured = !!(fieldCodes.actual_start && fieldCodes.actual_end);
+  var milestoneConfigured = !!fieldCodes.is_milestone;
   var projectBandConfigured = !!(fieldCodes.project_planned_start_date && fieldCodes.project_planned_end_date);
 
-  // Tracks the P-ID (noLabel) of the most recently seen row, exactly like
-  // buildLabelsColumn()'s own previousPrintedNoLabel - reused here so the
-  // project band/milestones row is inserted only once per run of
-  // consecutive same-P-ID records, immediately before the first one.
-  // Records are sorted into P-ID-consecutive order by
-  // sortRecordsForDisplay() above, so this grouping always holds. Updated
-  // for every record (not just ones that go on to render a task row) so a
-  // later, genuinely different P-ID is still recognized as a new group.
+  // Tracks the P-ID (noLabel) of the most recently rendered row, exactly
+  // like buildLabelsColumn()'s own previousPrintedNoLabel - reused here so
+  // a project band is inserted only once per run of consecutive same-P-ID
+  // records, immediately before the first one. Records are only grouped by
+  // arriving consecutively with the same P-ID in $id fetch order (there is
+  // no explicit "group by" pass) - the same order-dependent assumption the
+  // existing 左固定列 P-ID dedup already relies on.
   var previousRenderedNoLabel;
 
-  // タスク行(予定・実績)を非表示にすべきかどうか。マイルストーン行が
-  // ある間だけtrueになる、現在処理中のグループについての状態 - 新しい
-  // グループに入るたびmaybeInsertProjectHeadRows()内でリセットされる。
-  var currentGroupHidesTasks = false;
-
-  // プロジェクト帯・プロジェクトマイルストーン行は、いずれも
-  // 「プロジェクトグループの先頭」にだけ挿入する、個々のタスクの予定/
-  // 実績日とは無関係な独立した行。帯とマイルストーンは重ねず、それぞれ
-  // 別行として描画する(帯の直後にマイルストーン行を追加する)。
-  // マイルストーン行を追加した場合は、そのグループの配下にあるタスク行
-  // (予定・実績)を非表示にする - currentGroupHidesTasksで後続の処理に
-  // 伝える。
-  function maybeInsertProjectHeadRows(record, noLabel, displayName) {
-    if (noLabel === previousRenderedNoLabel) {
-      return;
-    }
-    currentGroupHidesTasks = false;
-    if (!projectBandConfigured) {
+  function maybeInsertProjectBand(record, noLabel, displayName) {
+    if (!projectBandConfigured || noLabel === previousRenderedNoLabel) {
       return;
     }
     var projectStartValue = getFieldValue(record, fieldCodes.project_planned_start_date);
     var projectEndValue = getFieldValue(record, fieldCodes.project_planned_end_date);
     if (!isValidDateRange(projectStartValue, projectEndValue)) {
       // Missing/invalid project dates for this particular group - skip the
-      // band (and therefore the milestones row that would follow it)
-      // silently rather than blocking the group's own task rows from
+      // band silently rather than blocking the group's own task rows from
       // rendering. (Not counted in any notice; this is expected to be rare
       // since project_planned_start/end_date are meant to be duplicated
       // from a project master via a lookup field.)
       return;
     }
-
-    var projectRecordIdValue = fieldCodes.project_id ? getFieldValue(record, fieldCodes.project_id) : undefined;
-    var projectRecordId = projectRecordIdValue !== undefined && projectRecordIdValue !== null && projectRecordIdValue !== '' ? String(projectRecordIdValue) : '';
-
-    tasks.push(makeProjectBandTask(
-      noLabel,
-      displayName,
-      projectStartValue,
-      projectEndValue,
-      projectRecordId,
-      fieldCodes.project_master_app_id
-    ));
-
-    var milestones = [];
-    PROJECT_MILESTONE_SLOTS.forEach(function(slot) {
-      var dateValue = getFieldValue(record, fieldCodes[slot.dateKey]);
-      if (!isValidDateString(dateValue)) {
-        // 日付が未入力(またはこの組自体が未設定)の組はスキップ - 0〜4個、
-        // 可変で表示するための仕様どおりの挙動なので、これも通知はしない。
-        return;
-      }
-      var labelValue = getFieldValue(record, fieldCodes[slot.labelKey]);
-      milestones.push({ date: dateValue, label: labelValue ? String(labelValue) : '' });
-    });
-
-    if (milestones.length > 0) {
-      tasks.push(makeProjectMilestonesRowTask(noLabel, projectStartValue, projectEndValue, milestones));
-      currentGroupHidesTasks = true;
-    }
+    tasks.push(makeProjectBandTask(noLabel, displayName, projectStartValue, projectEndValue));
   }
 
   records.forEach(function(record) {
@@ -566,14 +442,27 @@ function buildTasks(records, fieldCodes) {
     var taskNameValue = fieldCodes.task_name ? getFieldValue(record, fieldCodes.task_name) : undefined;
     var taskName = taskNameValue !== undefined && taskNameValue !== null ? String(taskNameValue) : '';
 
-    maybeInsertProjectHeadRows(record, noLabel, displayName);
-    previousRenderedNoLabel = noLabel;
+    if (milestoneConfigured && isCheckboxOn(record, fieldCodes.is_milestone)) {
+      // is_milestone が ON のレコードは、通常の予定・実績バー生成を完全に
+      // スキップする。
+      var milestoneStartValue = getFieldValue(record, fieldCodes.start);
+      if (!isValidDateString(milestoneStartValue)) {
+        milestoneSkippedCount++;
+        return;
+      }
 
-    if (currentGroupHidesTasks) {
-      // このプロジェクトはマイルストーン行を表示しているため、配下の
-      // タスク行(予定・実績)は表示しない。開始日・終了日の妥当性チェック
-      // 自体を行わないので、開始日・終了日が未入力/不正でもここでは
-      // 「対象外」として集計しない。
+      maybeInsertProjectBand(record, noLabel, displayName);
+      tasks.push(makeMilestoneTask('planned', recordId, noLabel, displayName, taskNoLabel, taskName, milestoneStartValue));
+      previousRenderedNoLabel = noLabel;
+
+      var milestoneActualStartValue = getFieldValue(record, fieldCodes.actual_start);
+      if (milestoneActualStartValue) {
+        if (isValidDateString(milestoneActualStartValue)) {
+          tasks.push(makeMilestoneTask('actual', recordId, noLabel, displayName, taskNoLabel, taskName, milestoneActualStartValue));
+        } else {
+          milestoneActualSkippedCount++;
+        }
+      }
       return;
     }
 
@@ -589,7 +478,9 @@ function buildTasks(records, fieldCodes) {
 
     var progress = parseProgress(getFieldValue(record, fieldCodes.progress));
 
+    maybeInsertProjectBand(record, noLabel, displayName);
     tasks.push(makeTask('plan', recordId, noLabel, displayName, taskNoLabel, taskName, startValue, endValue, progress));
+    previousRenderedNoLabel = noLabel;
 
     if (!actualConfigured) {
       // Actual-date tracking isn't set up for this app at all (config left
@@ -616,7 +507,9 @@ function buildTasks(records, fieldCodes) {
   return {
     tasks: tasks,
     skippedCount: skippedCount,
-    actualSkippedCount: actualSkippedCount
+    actualSkippedCount: actualSkippedCount,
+    milestoneSkippedCount: milestoneSkippedCount,
+    milestoneActualSkippedCount: milestoneActualSkippedCount
   };
 }
 
@@ -785,13 +678,14 @@ function buildLabelsColumn(tasks, svgHost) {
     row.style.height = rowHeightPx + 'px';
     maxBottomPx = Math.max(maxBottomPx, rowTopPx + rowHeightPx);
 
-    // 'plan' is a record's own leading row; 'project' (帯) はP-ID
-    // グループの先頭に挿入される見出し的な行(see maybeInsertProjectHeadRows()
-    // in buildTasks) - こちらがNo/プロジェクトを表示する。
-    // 'project-milestones-row'(帯の直後、◆を重ねるための別行)と
-    // 'actual'(レコードの2行目)は、いずれも先頭行の続きとして扱い、
-    // 意図的にここでは対象外にしている(空欄のまま)。
-    if (task.kind === 'plan' || task.kind === 'project') {
+    // 'plan'/'milestone-planned' are a record's own leading row; 'project'
+    // is the aggregate band inserted ahead of a P-ID group (see
+    // maybeInsertProjectBand() in buildTasks) - whichever of these actually
+    // comes first for a given P-ID is the one that shows No/プロジェクト,
+    // via the same previousPrintedNoLabel comparison used for the plain
+    // P-ID dedup. 'actual'/'milestone-actual' (a record's second row) are
+    // intentionally left out here, same as before.
+    if (task.kind === 'plan' || task.kind === 'milestone-planned' || task.kind === 'project') {
       var showNoAndTitle = task.noLabel !== previousPrintedNoLabel;
       previousPrintedNoLabel = task.noLabel;
       row.innerHTML =
@@ -820,110 +714,6 @@ function buildLabelsColumn(tasks, svgHost) {
   return labelsEl;
 }
 
-var SVG_NS = 'http://www.w3.org/2000/svg';
-
-// Whole calendar days between two "YYYY-MM-DD" date strings (positive when
-// toDateStr is later). Both are parsed via `new Date(str)`, which the spec
-// defines as UTC midnight for this exact date-only string format - so,
-// unlike Frappe Gantt's own internal date-diff helper (which works in
-// local time and has to correct for DST shifts between the two dates),
-// this is already exact with no adjustment needed.
-function daysBetween(fromDateStr, toDateStr) {
-  return (new Date(toDateStr).getTime() - new Date(fromDateStr).getTime()) / 86400000;
-}
-
-// Locates a task's own rendered <rect class="bar"> inside svgHost by
-// task id. Doesn't use a CSS attribute-selector (e.g. '[data-id="' + id +
-// '"]') because task ids are built from admin-editable field values (P-ID)
-// that could contain characters meaningful to CSS selector syntax.
-function findBarElementByTaskId(svgHost, taskId) {
-  var wrappers = svgHost.querySelectorAll('.bar-wrapper');
-  for (var i = 0; i < wrappers.length; i++) {
-    if (wrappers[i].getAttribute('data-id') === taskId) {
-      return wrappers[i].querySelector('.bar');
-    }
-  }
-  return null;
-}
-
-// Draws a project's up-to-4 milestone markers as a plain SVG overlay on
-// top of its own dedicated milestones row's already-rendered (invisible)
-// bar - see makeProjectMilestonesRowTask and .gantt-task-project-
-// milestones-row in desktop.css. Not turned into separate Frappe Gantt
-// tasks itself (the row as a whole already is one; these are the ◆ marks
-// within it). Mirrors this plugin's established buildLabelsColumn()
-// approach of measuring Frappe's actual rendered output instead of
-// predicting it: Y comes directly from the row's own <rect> y/height
-// attributes (exactly what Frappe just drew, not a recomputed guess), and
-// X is interpolated along that SAME rect's x/width using the ratio of
-// (milestone date - row start) to (row end - row start) in calendar days
-// - since the rect's pixel width already reflects whatever per-day scale
-// Frappe is using for the current view mode (Day/Week/Month/Year), this
-// sidesteps having to reimplement Frappe's own (fairly involved, view-
-// mode-dependent) date-to-pixel math to get an exactly matching X.
-function drawProjectMilestoneOverlays(ganttInstance, tasks, svgHost) {
-  var svgEl = svgHost.querySelector('svg.gantt');
-  if (!svgEl) {
-    return;
-  }
-
-  tasks.forEach(function(task) {
-    if (!task.milestones || !task.milestones.length) {
-      return;
-    }
-    var barEl = findBarElementByTaskId(svgHost, task.id);
-    if (!barEl) {
-      return;
-    }
-    var barX = parseFloat(barEl.getAttribute('x'));
-    var barY = parseFloat(barEl.getAttribute('y'));
-    var barWidth = parseFloat(barEl.getAttribute('width'));
-    var barHeight = parseFloat(barEl.getAttribute('height'));
-    var cy = barY + barHeight / 2;
-    var totalDays = daysBetween(task.start, task.end);
-
-    var overlayLayer = document.createElementNS(SVG_NS, 'g');
-    overlayLayer.setAttribute('class', 'gantt-plugin-milestone-overlay-layer');
-    svgEl.appendChild(overlayLayer);
-
-    task.milestones.forEach(function(milestone) {
-      var ratio = totalDays !== 0 ? daysBetween(task.start, milestone.date) / totalDays : 0;
-      var cx = barX + ratio * barWidth;
-      var r = 8;
-      var marker = document.createElementNS(SVG_NS, 'polygon');
-      marker.setAttribute(
-        'points',
-        cx + ',' + (cy - r) + ' ' + (cx + r) + ',' + cy + ' ' + cx + ',' + (cy + r) + ' ' + (cx - r) + ',' + cy
-      );
-      marker.setAttribute('class', 'gantt-plugin-project-milestone-marker');
-      overlayLayer.appendChild(marker);
-
-      // ◆にマウスを重ねるとmilestone1_label等のラベルをポップアップ
-      // 表示する。マーカーはFrappeのタスク/bar-wrapperの仕組みの外で
-      // 手動描画しているため、既存のpopup()コールバックをそのまま
-      // 呼び出す(show_popup)ことで見た目だけ揃え、独自のツールチップ
-      // 実装は増やさない。クリック操作はここでは扱わない(仕様どおり
-      // ホバーのみ)。
-      var milestoneTaskLike = {
-        isProjectMilestone: true,
-        name: milestone.label ? milestone.label : milestone.date,
-        milestoneDate: milestone.date
-      };
-      marker.addEventListener('mouseenter', function(event) {
-        ganttInstance.show_popup({
-          x: event.offsetX || event.layerX,
-          y: event.offsetY || event.layerY,
-          task: milestoneTaskLike,
-          target: marker
-        });
-      });
-      marker.addEventListener('mouseleave', function() {
-        ganttInstance.hide_popup();
-      });
-    });
-  });
-}
-
 function renderChart(containerEl, tasks, appId) {
   containerEl.innerHTML = '';
 
@@ -946,7 +736,7 @@ function renderChart(containerEl, tasks, appId) {
     lastViewMode = loadViewMode(appId);
   }
 
-  var ganttInstance = new Gantt(svgHost, tasks, {
+  new Gantt(svgHost, tasks, {
     view_mode: lastViewMode,
     view_mode_select: true,
     readonly: true,
@@ -974,39 +764,24 @@ function renderChart(containerEl, tasks, appId) {
       saveViewMode(appId, lastViewMode);
     },
     on_click: function(task) {
-      if (task.isProjectBand) {
-        // プロジェクト帯の行はタスクレコードに紐づかない(recordId: null)
-        // ので、通常の遷移先の代わりにプロジェクトマスタのレコード
-        // (project_idに対応するレコード)の明細画面に遷移する。どちらか
-        // 未設定の場合は何もしない。
-        if (task.projectMasterAppId && task.projectRecordId) {
-          openRecordDetail(task.projectMasterAppId, task.projectRecordId);
-        }
-        return;
-      }
+      // The project band isn't tied to one record (recordId: null) - there
+      // is no detail screen to open for it.
       if (task.recordId) {
         openRecordDetail(appId, task.recordId);
       }
     },
     popup: function(ctx) {
       var task = ctx.task;
-      if (task.kind === 'project-milestones-row') {
-        // このタスク自身のバーは非表示(CSS)で、見えているのは
-        // drawProjectMilestoneOverlays()が重ねて描いた◆だけ。◆側は
-        // 自前のmouseenterからshow_popup()を直接呼んでいるので、この
-        // 行本体へのFrappe標準のホバーでは何も表示しない(falseを返すと
-        // ポップアップ自体が出ない)。
-        return false;
-      }
-      if (task.isProjectMilestone) {
-        // タスクの予定・実績とは無関係の、プロジェクト単位の日付＋任意
-        // ラベルの目印。進捗・実績の概念は適用しないため、期間や進捗の
-        // 行は出さず日付1行のみ。
+      if (task.isMilestone) {
+        // 期間ではなく日付1行のみ。達成/未達成(実績日の有無)はタイトル
+        // (予定マイルストーン/実績マイルストーン)と◆の塗りつぶし有無
+        // (CSS)で表現済みなので、ここでは繰り返さない。
         return (
           '<div class="gantt-popup-title">' + escapeHtml(task.name) + '</div>' +
           '<div class="gantt-popup-row"><span class="gantt-popup-label">日付:</span> ' +
-          escapeHtml(task.milestoneDate) +
-          '</div>'
+          escapeHtml(task.start) +
+          '</div>' +
+          '<div class="gantt-popup-hint">クリックで明細画面を開けます</div>'
         );
       }
       if (task.isProjectBand) {
@@ -1043,10 +818,6 @@ function renderChart(containerEl, tasks, appId) {
   // document (mountRoot() ran before renderChart() was called), so
   // getBoundingClientRect() inside it returns real, final values here.
   containerEl.insertBefore(buildLabelsColumn(tasks, svgHost), scrollEl);
-
-  // Also runs after new Gantt() so each project band's own .bar is already
-  // in the DOM to measure/overlay onto - see drawProjectMilestoneOverlays().
-  drawProjectMilestoneOverlays(ganttInstance, tasks, svgHost);
 }
 
 function renderGanttView(appId, fieldCodes) {
@@ -1081,17 +852,14 @@ function renderGanttView(appId, fieldCodes) {
       if (fetchResult.actualFieldsUnavailable) {
         buildFieldCodes = Object.assign({}, buildFieldCodes, { actual_start: '', actual_end: '' });
       }
+      if (fetchResult.milestoneFieldUnavailable) {
+        buildFieldCodes = Object.assign({}, buildFieldCodes, { is_milestone: '' });
+      }
       if (fetchResult.projectFieldsUnavailable) {
-        var clearedProjectFields = {
+        buildFieldCodes = Object.assign({}, buildFieldCodes, {
           project_planned_start_date: '',
-          project_planned_end_date: '',
-          project_id: ''
-        };
-        PROJECT_MILESTONE_SLOTS.forEach(function(slot) {
-          clearedProjectFields[slot.dateKey] = '';
-          clearedProjectFields[slot.labelKey] = '';
+          project_planned_end_date: ''
         });
-        buildFieldCodes = Object.assign({}, buildFieldCodes, clearedProjectFields);
       }
       var result = buildTasks(records, buildFieldCodes);
 
@@ -1130,13 +898,38 @@ function renderGanttView(appId, fieldCodes) {
             '件は実績の帯を表示していません。'
         );
       }
+      if (result.milestoneSkippedCount > 0) {
+        noticeLines.push(
+          'マイルストーン対象レコードの開始日(' +
+            fieldCodes.start +
+            ')が未入力(または不正な日付形式)のため、' +
+            result.milestoneSkippedCount +
+            '件のレコードをガントチャートに表示していません。'
+        );
+      }
+      if (result.milestoneActualSkippedCount > 0) {
+        noticeLines.push(
+          'マイルストーン対象レコードの実績開始日(' +
+            fieldCodes.actual_start +
+            ')が不正な日付形式のため、' +
+            result.milestoneActualSkippedCount +
+            '件は実績マイルストーンを表示していません。'
+        );
+      }
+      if (fetchResult.milestoneFieldUnavailable) {
+        noticeLines.push(
+          'マイルストーンフラグ(' +
+            fieldCodes.is_milestone +
+            ')のフィールドがこのアプリに見つからないため、マイルストーン表示は無効です。プラグインの設定を確認してください。'
+        );
+      }
       if (fetchResult.projectFieldsUnavailable) {
         noticeLines.push(
           'プロジェクト予定開始日(' +
             fieldCodes.project_planned_start_date +
             ')・プロジェクト予定終了日(' +
             fieldCodes.project_planned_end_date +
-            ')のフィールドがこのアプリに見つからないため、プロジェクト帯・プロジェクトマイルストーン表示は無効です。プラグインの設定を確認してください。'
+            ')のフィールドがこのアプリに見つからないため、プロジェクト帯表示は無効です。プラグインの設定を確認してください。'
         );
       }
       setNotice(noticeEl, noticeLines.join(' '), noticeLines.length > 0 ? 'warning' : 'info');
