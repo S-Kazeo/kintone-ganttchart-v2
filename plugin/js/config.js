@@ -18,6 +18,7 @@
     { key: 'progress', elementId: 'progress_field', types: ['NUMBER'], required: true },
     { key: 'project_planned_start_date', elementId: 'project_planned_start_date_field', types: ['DATE'], required: false },
     { key: 'project_planned_end_date', elementId: 'project_planned_end_date_field', types: ['DATE'], required: false },
+    { key: 'project_id', elementId: 'project_id_field', types: ['RECORD_NUMBER', 'NUMBER', 'SINGLE_LINE_TEXT'], required: false },
     { key: 'milestone1_date', elementId: 'milestone1_date_field', types: ['DATE'], required: false },
     { key: 'milestone1_label', elementId: 'milestone1_label_field', types: ['SINGLE_LINE_TEXT'], required: false },
     { key: 'milestone2_date', elementId: 'milestone2_date_field', types: ['DATE'], required: false },
@@ -113,6 +114,16 @@
     return { count: candidateFields.length, wasReset: wasReset, resetFrom: savedValue };
   }
 
+  // project_master_app_id isn't a field of THIS app (unlike everything in
+  // FIELD_SELECTORS above) - it's the kintone app ID of a separate
+  // "プロジェクトマスタ" app, entered directly rather than picked from a
+  // field list, so it's handled outside the FIELD_SELECTORS loop.
+  var PROJECT_MASTER_APP_ID_ELEMENT_ID = 'project_master_app_id';
+
+  function isValidAppIdInput(value) {
+    return /^[1-9][0-9]*$/.test(value);
+  }
+
   function fetchFormFields(appId, callback) {
     kintone.api(
       kintone.api.url('/k/v1/app/form/fields.json', true),
@@ -130,6 +141,8 @@
   function init() {
     var appId = kintone.app.getId();
     var savedConfig = kintone.plugin.app.getConfig(PLUGIN_ID) || {};
+
+    document.getElementById(PROJECT_MASTER_APP_ID_ELEMENT_ID).value = savedConfig.project_master_app_id || '';
 
     fetchFormFields(appId, function(err, properties) {
       if (err) {
@@ -190,6 +203,13 @@
         showMessage('必須項目が未選択です: ' + missingLabels.join(', '), 'error');
         return;
       }
+
+      var projectMasterAppIdValue = document.getElementById(PROJECT_MASTER_APP_ID_ELEMENT_ID).value.trim();
+      if (projectMasterAppIdValue && !isValidAppIdInput(projectMasterAppIdValue)) {
+        showMessage('プロジェクトマスタ アプリIDは1以上の整数で入力してください。', 'error');
+        return;
+      }
+      config.project_master_app_id = projectMasterAppIdValue;
 
       kintone.plugin.app.setConfig(config, function() {
         showMessage('設定を保存しました。', 'info');

@@ -1776,10 +1776,12 @@
     fieldCodes.actual_end = resolveOptionalField(savedConfig, "actual_end");
     fieldCodes.project_planned_start_date = resolveOptionalField(savedConfig, "project_planned_start_date");
     fieldCodes.project_planned_end_date = resolveOptionalField(savedConfig, "project_planned_end_date");
+    fieldCodes.project_id = resolveOptionalField(savedConfig, "project_id");
     PROJECT_MILESTONE_SLOTS.forEach(function(slot) {
       fieldCodes[slot.dateKey] = resolveOptionalField(savedConfig, slot.dateKey);
       fieldCodes[slot.labelKey] = resolveOptionalField(savedConfig, slot.labelKey);
     });
+    fieldCodes.project_master_app_id = savedConfig.project_master_app_id || "";
     return fieldCodes;
   }
   function isValidDateString(value) {
@@ -1824,12 +1826,16 @@
     }
     return record[fieldCode].value;
   }
-  function buildFieldsParam(fieldCodes, includeActualFields, includeMilestoneFields, includeProjectFields) {
+  function buildFieldsParam(fieldCodes, includeActualFields, includeProjectFields) {
     var fields = ["$id", fieldCodes.title, fieldCodes.start, fieldCodes.end, fieldCodes.progress];
     if (includeActualFields) {
       fields.push(fieldCodes.actual_start, fieldCodes.actual_end);
     }
-    if (includeMilestoneFields) {
+    if (includeProjectFields) {
+      fields.push(fieldCodes.project_planned_start_date, fieldCodes.project_planned_end_date);
+      if (fieldCodes.project_id) {
+        fields.push(fieldCodes.project_id);
+      }
       PROJECT_MILESTONE_SLOTS.forEach(function(slot) {
         if (fieldCodes[slot.dateKey]) {
           fields.push(fieldCodes[slot.dateKey]);
@@ -1838,9 +1844,6 @@
           fields.push(fieldCodes[slot.labelKey]);
         }
       });
-    }
-    if (includeProjectFields) {
-      fields.push(fieldCodes.project_planned_start_date, fieldCodes.project_planned_end_date);
     }
     if (fieldCodes.number) {
       fields.push(fieldCodes.number);
@@ -1859,8 +1862,8 @@
     });
     return unique;
   }
-  function fetchAllRecords(appId, fieldCodes, includeActualFields, includeMilestoneFields, includeProjectFields) {
-    var fields = buildFieldsParam(fieldCodes, includeActualFields, includeMilestoneFields, includeProjectFields);
+  function fetchAllRecords(appId, fieldCodes, includeActualFields, includeProjectFields) {
+    var fields = buildFieldsParam(fieldCodes, includeActualFields, includeProjectFields);
     var allRecords = [];
     function fetchPage(lastId) {
       var query = (lastId === null ? "" : "$id > " + lastId + " ") + "order by $id asc limit " + PAGE_SIZE;
@@ -1888,9 +1891,6 @@
   }
   function fetchAllRecordsWithFallback(appId, fieldCodes) {
     var wantsActualFields = !!(fieldCodes.actual_start && fieldCodes.actual_end);
-    var wantsMilestoneFields = PROJECT_MILESTONE_SLOTS.some(function(slot) {
-      return !!fieldCodes[slot.dateKey];
-    });
     var wantsProjectFields = !!(fieldCodes.project_planned_start_date && fieldCodes.project_planned_end_date);
     function dropActualToo(err) {
       if (!wantsActualFields) {
@@ -1900,40 +1900,37 @@
         "[GanttChartPlugin] Failed to fetch records with actual-date fields, retrying without them.",
         err
       );
-      return fetchAllRecords(appId, fieldCodes, false, false, false).then(function(records) {
+      return fetchAllRecords(appId, fieldCodes, false, false).then(function(records) {
         return {
           records,
           actualFieldsUnavailable: true,
-          milestoneFieldsUnavailable: wantsMilestoneFields,
           projectFieldsUnavailable: wantsProjectFields
         };
       });
     }
-    function dropMilestoneAndProject(err) {
-      if (!wantsMilestoneFields && !wantsProjectFields) {
+    function dropProject(err) {
+      if (!wantsProjectFields) {
         return dropActualToo(err);
       }
       console.error(
-        "[GanttChartPlugin] Failed to fetch records with milestone/project fields, retrying without them.",
+        "[GanttChartPlugin] Failed to fetch records with project fields, retrying without them.",
         err
       );
-      return fetchAllRecords(appId, fieldCodes, wantsActualFields, false, false).then(function(records) {
+      return fetchAllRecords(appId, fieldCodes, wantsActualFields, false).then(function(records) {
         return {
           records,
           actualFieldsUnavailable: false,
-          milestoneFieldsUnavailable: wantsMilestoneFields,
-          projectFieldsUnavailable: wantsProjectFields
+          projectFieldsUnavailable: true
         };
       }).catch(dropActualToo);
     }
-    return fetchAllRecords(appId, fieldCodes, wantsActualFields, wantsMilestoneFields, wantsProjectFields).then(function(records) {
+    return fetchAllRecords(appId, fieldCodes, wantsActualFields, wantsProjectFields).then(function(records) {
       return {
         records,
         actualFieldsUnavailable: false,
-        milestoneFieldsUnavailable: false,
         projectFieldsUnavailable: false
       };
-    }).catch(dropMilestoneAndProject);
+    }).catch(dropProject);
   }
   function makeTask(kind, recordId, noLabel, displayName, taskNoLabel, taskName, startValue, endValue, progress) {
     var kindLabel = kind === "actual" ? "\u5B9F\u7E3E" : "\u4E88\u5B9A";
@@ -1955,32 +1952,7 @@
       recordId
     };
   }
-  function makeProjectMilestoneTask(slotIndex, noLabel, dateValue, labelValue) {
-    var displayLabel = labelValue ? labelValue : dateValue;
-    return {
-      id: "project-milestone-" + noLabel + "-" + slotIndex,
-      name: displayLabel,
-      cardTitle: "",
-      noLabel,
-      taskNoLabel: "",
-      taskName: "",
-      // Same date for start/end - see the equivalent comment that used to be
-      // here for the old per-task milestone design: Gantt.setup_tasks()
-      // treats a same-day end as "end of that day" (bumps it by 24h), which
-      // is how every other single-day bar in this chart already renders. The
-      // ◆ shape itself comes entirely from CSS (.gantt-task-project-
-      // milestone in desktop.css), not from this 1-day span.
-      start: dateValue,
-      end: dateValue,
-      progress: 0,
-      custom_class: "gantt-task-project-milestone",
-      kind: "project-milestone",
-      isProjectMilestone: true,
-      milestoneDate: dateValue,
-      recordId: null
-    };
-  }
-  function makeProjectBandTask(noLabel, displayName, startValue, endValue) {
+  function makeProjectBandTask(noLabel, displayName, startValue, endValue, milestones, projectRecordId, projectMasterAppId) {
     return {
       id: "project-band-" + noLabel,
       name: "\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8: " + displayName,
@@ -1994,6 +1966,9 @@
       custom_class: "gantt-task-project",
       kind: "project",
       isProjectBand: true,
+      milestones,
+      projectRecordId,
+      projectMasterAppId,
       recordId: null
     };
   }
@@ -2038,24 +2013,34 @@
     var projectBandConfigured = !!(fieldCodes.project_planned_start_date && fieldCodes.project_planned_end_date);
     var previousRenderedNoLabel;
     function maybeInsertProjectHeadRows(record, noLabel, displayName) {
-      if (noLabel === previousRenderedNoLabel) {
+      if (!projectBandConfigured || noLabel === previousRenderedNoLabel) {
         return;
       }
-      if (projectBandConfigured) {
-        var projectStartValue = getFieldValue(record, fieldCodes.project_planned_start_date);
-        var projectEndValue = getFieldValue(record, fieldCodes.project_planned_end_date);
-        if (isValidDateRange(projectStartValue, projectEndValue)) {
-          tasks.push(makeProjectBandTask(noLabel, displayName, projectStartValue, projectEndValue));
-        }
+      var projectStartValue = getFieldValue(record, fieldCodes.project_planned_start_date);
+      var projectEndValue = getFieldValue(record, fieldCodes.project_planned_end_date);
+      if (!isValidDateRange(projectStartValue, projectEndValue)) {
+        return;
       }
-      PROJECT_MILESTONE_SLOTS.forEach(function(slot, slotIndex) {
+      var milestones = [];
+      PROJECT_MILESTONE_SLOTS.forEach(function(slot) {
         var dateValue = getFieldValue(record, fieldCodes[slot.dateKey]);
         if (!isValidDateString(dateValue)) {
           return;
         }
         var labelValue = getFieldValue(record, fieldCodes[slot.labelKey]);
-        tasks.push(makeProjectMilestoneTask(slotIndex + 1, noLabel, dateValue, labelValue ? String(labelValue) : ""));
+        milestones.push({ date: dateValue, label: labelValue ? String(labelValue) : "" });
       });
+      var projectRecordIdValue = fieldCodes.project_id ? getFieldValue(record, fieldCodes.project_id) : void 0;
+      var projectRecordId = projectRecordIdValue !== void 0 && projectRecordIdValue !== null && projectRecordIdValue !== "" ? String(projectRecordIdValue) : "";
+      tasks.push(makeProjectBandTask(
+        noLabel,
+        displayName,
+        projectStartValue,
+        projectEndValue,
+        milestones,
+        projectRecordId,
+        fieldCodes.project_master_app_id
+      ));
     }
     records.forEach(function(record) {
       var recordId = record.$id.value;
@@ -2198,7 +2183,7 @@
       row.style.top = rowTopPx + "px";
       row.style.height = rowHeightPx + "px";
       maxBottomPx = Math.max(maxBottomPx, rowTopPx + rowHeightPx);
-      if (task.kind === "plan" || task.kind === "project" || task.kind === "project-milestone") {
+      if (task.kind === "plan" || task.kind === "project") {
         var showNoAndTitle = task.noLabel !== previousPrintedNoLabel;
         previousPrintedNoLabel = task.noLabel;
         row.innerHTML = '<span class="gantt-plugin-labels-cell gantt-plugin-labels-cell--no">' + (showNoAndTitle ? escapeHtml(task.noLabel) : "") + '</span><span class="gantt-plugin-labels-cell gantt-plugin-labels-cell--title">' + (showNoAndTitle ? escapeHtml(task.cardTitle) : "") + '</span><span class="gantt-plugin-labels-cell gantt-plugin-labels-cell--task-no">' + escapeHtml(task.taskNoLabel) + '</span><span class="gantt-plugin-labels-cell gantt-plugin-labels-cell--task-name">' + escapeHtml(task.taskName) + "</span>";
@@ -2207,6 +2192,71 @@
     });
     labelsEl.style.height = maxBottomPx + "px";
     return labelsEl;
+  }
+  var SVG_NS = "http://www.w3.org/2000/svg";
+  function daysBetween(fromDateStr, toDateStr) {
+    return (new Date(toDateStr).getTime() - new Date(fromDateStr).getTime()) / 864e5;
+  }
+  function findBarElementByTaskId(svgHost, taskId) {
+    var wrappers = svgHost.querySelectorAll(".bar-wrapper");
+    for (var i = 0; i < wrappers.length; i++) {
+      if (wrappers[i].getAttribute("data-id") === taskId) {
+        return wrappers[i].querySelector(".bar");
+      }
+    }
+    return null;
+  }
+  function drawProjectMilestoneOverlays(ganttInstance, tasks, svgHost) {
+    var svgEl = svgHost.querySelector("svg.gantt");
+    if (!svgEl) {
+      return;
+    }
+    tasks.forEach(function(task) {
+      if (!task.isProjectBand || !task.milestones || !task.milestones.length) {
+        return;
+      }
+      var barEl = findBarElementByTaskId(svgHost, task.id);
+      if (!barEl) {
+        return;
+      }
+      var barX = parseFloat(barEl.getAttribute("x"));
+      var barY = parseFloat(barEl.getAttribute("y"));
+      var barWidth = parseFloat(barEl.getAttribute("width"));
+      var barHeight = parseFloat(barEl.getAttribute("height"));
+      var cy = barY + barHeight / 2;
+      var totalDays = daysBetween(task.start, task.end);
+      var overlayLayer = document.createElementNS(SVG_NS, "g");
+      overlayLayer.setAttribute("class", "gantt-plugin-milestone-overlay-layer");
+      svgEl.appendChild(overlayLayer);
+      task.milestones.forEach(function(milestone) {
+        var ratio = totalDays !== 0 ? daysBetween(task.start, milestone.date) / totalDays : 0;
+        var cx = barX + ratio * barWidth;
+        var r = 8;
+        var marker = document.createElementNS(SVG_NS, "polygon");
+        marker.setAttribute(
+          "points",
+          cx + "," + (cy - r) + " " + (cx + r) + "," + cy + " " + cx + "," + (cy + r) + " " + (cx - r) + "," + cy
+        );
+        marker.setAttribute("class", "gantt-plugin-project-milestone-marker");
+        overlayLayer.appendChild(marker);
+        var milestoneTaskLike = {
+          isProjectMilestone: true,
+          name: milestone.label ? milestone.label : milestone.date,
+          milestoneDate: milestone.date
+        };
+        marker.addEventListener("mouseenter", function(event) {
+          ganttInstance.show_popup({
+            x: event.offsetX || event.layerX,
+            y: event.offsetY || event.layerY,
+            task: milestoneTaskLike,
+            target: marker
+          });
+        });
+        marker.addEventListener("mouseleave", function() {
+          ganttInstance.hide_popup();
+        });
+      });
+    });
   }
   function renderChart(containerEl, tasks, appId) {
     containerEl.innerHTML = "";
@@ -2225,7 +2275,7 @@
     if (lastViewMode === null) {
       lastViewMode = loadViewMode(appId);
     }
-    new B(svgHost, tasks, {
+    var ganttInstance = new B(svgHost, tasks, {
       view_mode: lastViewMode,
       view_mode_select: true,
       readonly: true,
@@ -2253,6 +2303,12 @@
         saveViewMode(appId, lastViewMode);
       },
       on_click: function(task) {
+        if (task.isProjectBand) {
+          if (task.projectMasterAppId && task.projectRecordId) {
+            openRecordDetail(task.projectMasterAppId, task.projectRecordId);
+          }
+          return;
+        }
         if (task.recordId) {
           openRecordDetail(appId, task.recordId);
         }
@@ -2270,6 +2326,7 @@
       }
     });
     containerEl.insertBefore(buildLabelsColumn(tasks, svgHost), scrollEl);
+    drawProjectMilestoneOverlays(ganttInstance, tasks, svgHost);
   }
   function renderGanttView(appId, fieldCodes) {
     var token = ++currentRenderToken;
@@ -2292,19 +2349,17 @@
       if (fetchResult.actualFieldsUnavailable) {
         buildFieldCodes = Object.assign({}, buildFieldCodes, { actual_start: "", actual_end: "" });
       }
-      if (fetchResult.milestoneFieldsUnavailable) {
-        var clearedMilestoneFields = {};
-        PROJECT_MILESTONE_SLOTS.forEach(function(slot) {
-          clearedMilestoneFields[slot.dateKey] = "";
-          clearedMilestoneFields[slot.labelKey] = "";
-        });
-        buildFieldCodes = Object.assign({}, buildFieldCodes, clearedMilestoneFields);
-      }
       if (fetchResult.projectFieldsUnavailable) {
-        buildFieldCodes = Object.assign({}, buildFieldCodes, {
+        var clearedProjectFields = {
           project_planned_start_date: "",
-          project_planned_end_date: ""
+          project_planned_end_date: "",
+          project_id: ""
+        };
+        PROJECT_MILESTONE_SLOTS.forEach(function(slot) {
+          clearedProjectFields[slot.dateKey] = "";
+          clearedProjectFields[slot.labelKey] = "";
         });
+        buildFieldCodes = Object.assign({}, buildFieldCodes, clearedProjectFields);
       }
       var result = buildTasks(records, buildFieldCodes);
       try {
@@ -2333,14 +2388,9 @@
           "\u5B9F\u7E3E\u958B\u59CB\u65E5\u30FB\u5B9F\u7E3E\u7D42\u4E86\u65E5\u304C\u672A\u5165\u529B(\u307E\u305F\u306F\u4E0D\u6B63\u306A\u65E5\u4ED8\u5F62\u5F0F)\u306E\u305F\u3081\u3001" + result.actualSkippedCount + "\u4EF6\u306F\u5B9F\u7E3E\u306E\u5E2F\u3092\u8868\u793A\u3057\u3066\u3044\u307E\u305B\u3093\u3002"
         );
       }
-      if (fetchResult.milestoneFieldsUnavailable) {
-        noticeLines.push(
-          "\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u306E\u30DE\u30A4\u30EB\u30B9\u30C8\u30FC\u30F3(milestone1_date\u301Cmilestone4_label)\u306E\u30D5\u30A3\u30FC\u30EB\u30C9\u304C\u3053\u306E\u30A2\u30D7\u30EA\u306B\u898B\u3064\u304B\u3089\u306A\u3044\u305F\u3081\u3001\u30DE\u30A4\u30EB\u30B9\u30C8\u30FC\u30F3\u8868\u793A\u306F\u7121\u52B9\u3067\u3059\u3002\u30D7\u30E9\u30B0\u30A4\u30F3\u306E\u8A2D\u5B9A\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
-        );
-      }
       if (fetchResult.projectFieldsUnavailable) {
         noticeLines.push(
-          "\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u4E88\u5B9A\u958B\u59CB\u65E5(" + fieldCodes.project_planned_start_date + ")\u30FB\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u4E88\u5B9A\u7D42\u4E86\u65E5(" + fieldCodes.project_planned_end_date + ")\u306E\u30D5\u30A3\u30FC\u30EB\u30C9\u304C\u3053\u306E\u30A2\u30D7\u30EA\u306B\u898B\u3064\u304B\u3089\u306A\u3044\u305F\u3081\u3001\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u5E2F\u8868\u793A\u306F\u7121\u52B9\u3067\u3059\u3002\u30D7\u30E9\u30B0\u30A4\u30F3\u306E\u8A2D\u5B9A\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
+          "\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u4E88\u5B9A\u958B\u59CB\u65E5(" + fieldCodes.project_planned_start_date + ")\u30FB\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u4E88\u5B9A\u7D42\u4E86\u65E5(" + fieldCodes.project_planned_end_date + ")\u306E\u30D5\u30A3\u30FC\u30EB\u30C9\u304C\u3053\u306E\u30A2\u30D7\u30EA\u306B\u898B\u3064\u304B\u3089\u306A\u3044\u305F\u3081\u3001\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u5E2F\u30FB\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u30DE\u30A4\u30EB\u30B9\u30C8\u30FC\u30F3\u8868\u793A\u306F\u7121\u52B9\u3067\u3059\u3002\u30D7\u30E9\u30B0\u30A4\u30F3\u306E\u8A2D\u5B9A\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
         );
       }
       setNotice(noticeEl, noticeLines.join(" "), noticeLines.length > 0 ? "warning" : "info");

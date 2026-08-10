@@ -13,6 +13,7 @@
     progress: 'progress',
     project_planned_start_date: 'project_planned_start_date',
     project_planned_end_date: 'project_planned_end_date',
+    project_id: 'project_id',
     milestone1_date: 'milestone1_date',
     milestone1_label: 'milestone1_label',
     milestone2_date: 'milestone2_date',

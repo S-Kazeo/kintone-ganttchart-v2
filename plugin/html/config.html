@@ -24,10 +24,12 @@
     font-weight: bold;
     flex-shrink: 0;
   }
-  .field-row select {
+  .field-row select,
+  .field-row input[type="text"] {
     width: 320px;
     padding: 6px;
     font-size: 14px;
+    box-sizing: border-box;
   }
   .field-hint {
     margin-left: 12px;
@@ -145,6 +147,16 @@
       <label for="project_planned_end_date_field">プロジェクト予定終了日 (project_planned_end_date)</label>
       <select id="project_planned_end_date_field" name="project_planned_end_date_field"></select>
       <span class="field-hint">日付フィールド(任意。通常はルックアップでプロジェクトマスタから複製したフィールド。プロジェクト帯の終了位置。未設定の場合はプロジェクト帯表示は無効)</span>
+    </div>
+    <div class="field-row">
+      <label for="project_id_field">プロジェクトID (project_id)</label>
+      <select id="project_id_field" name="project_id_field"></select>
+      <span class="field-hint">レコード番号・数値・文字列1行フィールド(任意。通常はルックアップでプロジェクトマスタから複製したフィールド。プロジェクトマスタ側のレコード番号を想定)</span>
+    </div>
+    <div class="field-row">
+      <label for="project_master_app_id">プロジェクトマスタ アプリID (project_master_app_id)</label>
+      <input type="text" inputmode="numeric" id="project_master_app_id" name="project_master_app_id" placeholder="例: 123">
+      <span class="field-hint">プロジェクトマスタアプリのアプリID(任意、数値)。プロジェクトIDとあわせて設定すると、プロジェクト帯クリック時にプロジェクトマスタの該当レコードの明細画面へ遷移する。いずれか未設定の場合はクリックしても何も起きない</span>
     </div>
     <div class="field-row">
       <label for="milestone1_date_field">マイルストーン1 日付 (milestone1_date)</label>

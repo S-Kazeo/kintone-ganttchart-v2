@@ -178,48 +178,25 @@
   fill: #222;
 }
 
-/* Frappe Gantt 1.2.2 (the version pinned in package.json) has no built-in
-   type:'milestone' marker - this fakes a small ◆ by shrinking a normal
-   1-day .bar rect to a 16x16 square and rotating it 45deg. The selector
-   below repeats ".bar-wrapper.gantt-task-project-milestone" (3 class
-   selectors) rather than the shorter ".gantt-task-project-milestone .bar"
-   pattern used for .gantt-task-plan/.gantt-task-actual colors above,
-   because frappe-gantt's own ".gantt .bar-wrapper .bar { fill: ...;
-   stroke: ...; }" rule is already 3 class selectors - a 2-selector
-   override would tie on specificity and lose on source order in some
-   builds. translateY(7px) compensates for the 30px row height
-   (GANTT_BAR_HEIGHT) shrinking to a 16px square ((30-16)/2=7), keeping the
-   marker vertically centered in its row so buildLabelsColumn()'s row
-   measurement (based on the rendered .bar-wrapper bounding box) still
-   lines up with the label column - see the "実機のフォント設定" pitfalls
-   already logged in CLAUDE.md for why this plugin measures rendered DOM
-   instead of predicting pixel values. fill is opaque (not none) so the
-   diamond's interior stays clickable/hoverable under SVG's default
-   pointer-events:visiblePainted hit-testing. There is no achieved/
-   未達成 distinction for this project-level marker (unlike the earlier,
-   now-removed per-task milestone design), so a single class covers all
-   four milestone slots. Uses the same purple as .gantt-task-project (the
-   project band) since both are project-level markers, distinct from the
-   task-level teal/amber plan/actual bars. */
-.gantt .bar-wrapper.gantt-task-project-milestone .bar {
-  width: 16px;
-  height: 16px;
-  rx: 0;
-  ry: 0;
-  transform-box: fill-box;
-  transform-origin: center;
-  transform: translateY(7px) rotate(45deg);
+/* プロジェクトマイルストーンの◆マーカー(drawProjectMilestoneOverlays()
+   in desktop.js)。Frappe Ganttのタスク/bar-wrapperの仕組みの外側で、
+   プロジェクト帯の描画が終わった後にSVG要素として直接追加描画している
+   ため(同じ1行内に重ねて表示するのが目的で、別行のタスクにはしていない)、
+   frappe-gantt本体のCSS(.gantt .bar-wrapper .bar 等)とセレクタが競合
+   することは無く、単純な自前のクラス名だけで完結する。<polygon>そのもの
+   で◆形を作っているので、以前の(タスクとして描画していた頃の)実装の
+   ような、正方形のrectをCSSで縮小・回転させる細工も不要になった。 */
+.gantt-plugin-milestone-overlay-layer {
+  /* レイヤー自身はクリックを素通りさせ、下にあるプロジェクト帯のバーへの
+     クリックを妨げない。個々のマーカー側でpointer-events:autoに戻す。 */
+  pointer-events: none;
+}
+
+.gantt-plugin-project-milestone-marker {
   fill: #7a5ea8;
-  stroke: #7a5ea8;
-  stroke-width: 2;
-}
-
-.gantt .bar-wrapper.gantt-task-project-milestone .bar-progress {
-  display: none;
-}
-
-.gantt-task-project-milestone .bar-label {
-  fill: #222;
+  stroke: #fff;
+  stroke-width: 1;
+  pointer-events: auto;
 }
 
 /* プロジェクト全体期間の集計帯(makeProjectBandTask() in desktop.js)。
