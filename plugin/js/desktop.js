@@ -1952,7 +1952,7 @@
       recordId
     };
   }
-  function makeProjectBandTask(noLabel, displayName, startValue, endValue, milestones, projectRecordId, projectMasterAppId) {
+  function makeProjectBandTask(noLabel, displayName, startValue, endValue, projectRecordId, projectMasterAppId) {
     return {
       id: "project-band-" + noLabel,
       name: "\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8: " + displayName,
@@ -1966,9 +1966,25 @@
       custom_class: "gantt-task-project",
       kind: "project",
       isProjectBand: true,
-      milestones,
       projectRecordId,
       projectMasterAppId,
+      recordId: null
+    };
+  }
+  function makeProjectMilestonesRowTask(noLabel, startValue, endValue, milestones) {
+    return {
+      id: "project-milestones-row-" + noLabel,
+      name: "\u30DE\u30A4\u30EB\u30B9\u30C8\u30FC\u30F3",
+      cardTitle: "",
+      noLabel,
+      taskNoLabel: "",
+      taskName: "",
+      start: startValue,
+      end: endValue,
+      progress: 0,
+      custom_class: "gantt-task-project-milestones-row",
+      kind: "project-milestones-row",
+      milestones,
       recordId: null
     };
   }
@@ -2012,8 +2028,13 @@
     var actualConfigured = !!(fieldCodes.actual_start && fieldCodes.actual_end);
     var projectBandConfigured = !!(fieldCodes.project_planned_start_date && fieldCodes.project_planned_end_date);
     var previousRenderedNoLabel;
+    var currentGroupHidesTasks = false;
     function maybeInsertProjectHeadRows(record, noLabel, displayName) {
-      if (!projectBandConfigured || noLabel === previousRenderedNoLabel) {
+      if (noLabel === previousRenderedNoLabel) {
+        return;
+      }
+      currentGroupHidesTasks = false;
+      if (!projectBandConfigured) {
         return;
       }
       var projectStartValue = getFieldValue(record, fieldCodes.project_planned_start_date);
@@ -2021,6 +2042,16 @@
       if (!isValidDateRange(projectStartValue, projectEndValue)) {
         return;
       }
+      var projectRecordIdValue = fieldCodes.project_id ? getFieldValue(record, fieldCodes.project_id) : void 0;
+      var projectRecordId = projectRecordIdValue !== void 0 && projectRecordIdValue !== null && projectRecordIdValue !== "" ? String(projectRecordIdValue) : "";
+      tasks.push(makeProjectBandTask(
+        noLabel,
+        displayName,
+        projectStartValue,
+        projectEndValue,
+        projectRecordId,
+        fieldCodes.project_master_app_id
+      ));
       var milestones = [];
       PROJECT_MILESTONE_SLOTS.forEach(function(slot) {
         var dateValue = getFieldValue(record, fieldCodes[slot.dateKey]);
@@ -2030,17 +2061,10 @@
         var labelValue = getFieldValue(record, fieldCodes[slot.labelKey]);
         milestones.push({ date: dateValue, label: labelValue ? String(labelValue) : "" });
       });
-      var projectRecordIdValue = fieldCodes.project_id ? getFieldValue(record, fieldCodes.project_id) : void 0;
-      var projectRecordId = projectRecordIdValue !== void 0 && projectRecordIdValue !== null && projectRecordIdValue !== "" ? String(projectRecordIdValue) : "";
-      tasks.push(makeProjectBandTask(
-        noLabel,
-        displayName,
-        projectStartValue,
-        projectEndValue,
-        milestones,
-        projectRecordId,
-        fieldCodes.project_master_app_id
-      ));
+      if (milestones.length > 0) {
+        tasks.push(makeProjectMilestonesRowTask(noLabel, projectStartValue, projectEndValue, milestones));
+        currentGroupHidesTasks = true;
+      }
     }
     records.forEach(function(record) {
       var recordId = record.$id.value;
@@ -2052,6 +2076,11 @@
       var taskNoLabel = taskNumberValue !== void 0 && taskNumberValue !== null ? String(taskNumberValue) : "";
       var taskNameValue = fieldCodes.task_name ? getFieldValue(record, fieldCodes.task_name) : void 0;
       var taskName = taskNameValue !== void 0 && taskNameValue !== null ? String(taskNameValue) : "";
+      maybeInsertProjectHeadRows(record, noLabel, displayName);
+      previousRenderedNoLabel = noLabel;
+      if (currentGroupHidesTasks) {
+        return;
+      }
       var startValue = getFieldValue(record, fieldCodes.start);
       var endValue = getFieldValue(record, fieldCodes.end);
       if (!isValidDateRange(startValue, endValue)) {
@@ -2059,9 +2088,7 @@
         return;
       }
       var progress = parseProgress(getFieldValue(record, fieldCodes.progress));
-      maybeInsertProjectHeadRows(record, noLabel, displayName);
       tasks.push(makeTask("plan", recordId, noLabel, displayName, taskNoLabel, taskName, startValue, endValue, progress));
-      previousRenderedNoLabel = noLabel;
       if (!actualConfigured) {
         return;
       }
@@ -2212,7 +2239,7 @@
       return;
     }
     tasks.forEach(function(task) {
-      if (!task.isProjectBand || !task.milestones || !task.milestones.length) {
+      if (!task.milestones || !task.milestones.length) {
         return;
       }
       var barEl = findBarElementByTaskId(svgHost, task.id);
@@ -2315,6 +2342,9 @@
       },
       popup: function(ctx) {
         var task = ctx.task;
+        if (task.kind === "project-milestones-row") {
+          return false;
+        }
         if (task.isProjectMilestone) {
           return '<div class="gantt-popup-title">' + escapeHtml(task.name) + '</div><div class="gantt-popup-row"><span class="gantt-popup-label">\u65E5\u4ED8:</span> ' + escapeHtml(task.milestoneDate) + "</div>";
         }

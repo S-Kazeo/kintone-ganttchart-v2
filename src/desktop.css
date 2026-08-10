@@ -180,15 +180,16 @@
 
 /* プロジェクトマイルストーンの◆マーカー(drawProjectMilestoneOverlays()
    in desktop.js)。Frappe Ganttのタスク/bar-wrapperの仕組みの外側で、
-   プロジェクト帯の描画が終わった後にSVG要素として直接追加描画している
-   ため(同じ1行内に重ねて表示するのが目的で、別行のタスクにはしていない)、
-   frappe-gantt本体のCSS(.gantt .bar-wrapper .bar 等)とセレクタが競合
-   することは無く、単純な自前のクラス名だけで完結する。<polygon>そのもの
-   で◆形を作っているので、以前の(タスクとして描画していた頃の)実装の
-   ような、正方形のrectをCSSで縮小・回転させる細工も不要になった。 */
+   マイルストーン専用行(.gantt-task-project-milestones-row、プロジェクト
+   帯の直後の別行)の描画が終わった後にSVG要素として直接追加描画している
+   ため、frappe-gantt本体のCSS(.gantt .bar-wrapper .bar 等)とセレクタが
+   競合することは無く、単純な自前のクラス名だけで完結する。<polygon>その
+   もので◆形を作っているので、以前の(タスクとして描画していた頃の)実装
+   のような、正方形のrectをCSSで縮小・回転させる細工も不要になった。 */
 .gantt-plugin-milestone-overlay-layer {
-  /* レイヤー自身はクリックを素通りさせ、下にあるプロジェクト帯のバーへの
-     クリックを妨げない。個々のマーカー側でpointer-events:autoに戻す。 */
+  /* レイヤー自身はクリックを素通りさせ、下にあるマイルストーン行(実際に
+     はほぼ透明)へのクリックを妨げない。個々のマーカー側で
+     pointer-events:autoに戻す。 */
   pointer-events: none;
 }
 
@@ -210,6 +211,20 @@
   stroke-width: 1.5;
   rx: 8;
   ry: 8;
+}
+
+/* マイルストーン専用行(makeProjectMilestonesRowTask() in desktop.js)。
+   プロジェクト帯とは別の行として、その直後に描画する。行自体のバーは
+   見せず(◆マーカーの位置合わせに必要な<rect>のx/y/width/height属性の
+   ためだけに存在する)、見えるのはdrawProjectMilestoneOverlays()が
+   重ねて描く◆だけにする。 */
+.gantt .bar-wrapper.gantt-task-project-milestones-row .bar {
+  fill: transparent;
+  stroke: none;
+}
+
+.gantt .bar-wrapper.gantt-task-project-milestones-row .bar-progress {
+  display: none;
 }
 
 .gantt .bar-wrapper.gantt-task-project .bar-progress {

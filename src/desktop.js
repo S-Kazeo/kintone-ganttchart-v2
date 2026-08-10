@@ -359,15 +359,7 @@ function makeTask(kind, recordId, noLabel, displayName, taskNoLabel, taskName, s
 // (recordId: null); on_click in renderChart() instead navigates to the
 // project master app/record via projectMasterAppId/projectRecordId, when
 // both are configured and present.
-//
-// milestones is an array of up to 4 { date, label } entries (only the
-// slots with a valid date - see maybeInsertProjectHeadRows), carried on
-// this task object rather than turned into their own Frappe Gantt tasks -
-// renderChart() draws them as a plain SVG overlay on top of this band's
-// own rendered bar after Frappe finishes rendering (see
-// drawProjectMilestoneOverlays), matching the spec's "同じ1行内に...重ねて
-// 表示する".
-function makeProjectBandTask(noLabel, displayName, startValue, endValue, milestones, projectRecordId, projectMasterAppId) {
+function makeProjectBandTask(noLabel, displayName, startValue, endValue, projectRecordId, projectMasterAppId) {
   return {
     id: 'project-band-' + noLabel,
     name: 'プロジェクト: ' + displayName,
@@ -381,9 +373,40 @@ function makeProjectBandTask(noLabel, displayName, startValue, endValue, milesto
     custom_class: 'gantt-task-project',
     kind: 'project',
     isProjectBand: true,
-    milestones: milestones,
     projectRecordId: projectRecordId,
     projectMasterAppId: projectMasterAppId,
+    recordId: null
+  };
+}
+
+// A dedicated row (separate from, and drawn directly below, the project
+// band row - see maybeInsertProjectHeadRows) that exists only to host the
+// group's ◆ milestone markers, so the band and the milestones each get
+// their own row instead of sharing one. Spans the same start/end as the
+// project band so the ratio-based X positions drawProjectMilestoneOverlays
+// computes from THIS row's own rendered <rect> line up with what the band
+// above shows for the same dates. The row's own bar is invisible (see
+// .gantt-task-project-milestones-row in desktop.css) - only the overlaid
+// ◆ markers are meant to be seen on it.
+//
+// milestones is an array of up to 4 { date, label } entries (only the
+// slots with a valid date - see maybeInsertProjectHeadRows). renderChart()
+// draws them as a plain SVG overlay on top of this row's own rendered bar
+// after Frappe finishes rendering (see drawProjectMilestoneOverlays).
+function makeProjectMilestonesRowTask(noLabel, startValue, endValue, milestones) {
+  return {
+    id: 'project-milestones-row-' + noLabel,
+    name: 'マイルストーン',
+    cardTitle: '',
+    noLabel: noLabel,
+    taskNoLabel: '',
+    taskName: '',
+    start: startValue,
+    end: endValue,
+    progress: 0,
+    custom_class: 'gantt-task-project-milestones-row',
+    kind: 'project-milestones-row',
+    milestones: milestones,
     recordId: null
   };
 }
@@ -453,35 +476,59 @@ function buildTasks(records, fieldCodes) {
   var actualConfigured = !!(fieldCodes.actual_start && fieldCodes.actual_end);
   var projectBandConfigured = !!(fieldCodes.project_planned_start_date && fieldCodes.project_planned_end_date);
 
-  // Tracks the P-ID (noLabel) of the most recently rendered row, exactly
-  // like buildLabelsColumn()'s own previousPrintedNoLabel - reused here so
-  // the project band/milestones are inserted only once per run of
+  // Tracks the P-ID (noLabel) of the most recently seen row, exactly like
+  // buildLabelsColumn()'s own previousPrintedNoLabel - reused here so the
+  // project band/milestones row is inserted only once per run of
   // consecutive same-P-ID records, immediately before the first one.
   // Records are sorted into P-ID-consecutive order by
-  // sortRecordsForDisplay() above, so this grouping always holds.
+  // sortRecordsForDisplay() above, so this grouping always holds. Updated
+  // for every record (not just ones that go on to render a task row) so a
+  // later, genuinely different P-ID is still recognized as a new group.
   var previousRenderedNoLabel;
 
-  // プロジェクト帯は「プロジェクトグループの先頭」にだけ挿入する、個々の
-  // タスクの予定/実績日とは無関係な独立した行。プロジェクト単位の
-  // マイルストーン(最大4個)は、もはや別行ではなくこの帯行の上に重ねて
-  // 描画する(renderChart()のdrawProjectMilestoneOverlays()を参照)ため、
-  // 帯そのものが無ければ描く場所が無い - 帯が有効な場合にだけ、日付が
-  // 入力されている組をmilestones配列として帯タスクに持たせる。
+  // タスク行(予定・実績)を非表示にすべきかどうか。マイルストーン行が
+  // ある間だけtrueになる、現在処理中のグループについての状態 - 新しい
+  // グループに入るたびmaybeInsertProjectHeadRows()内でリセットされる。
+  var currentGroupHidesTasks = false;
+
+  // プロジェクト帯・プロジェクトマイルストーン行は、いずれも
+  // 「プロジェクトグループの先頭」にだけ挿入する、個々のタスクの予定/
+  // 実績日とは無関係な独立した行。帯とマイルストーンは重ねず、それぞれ
+  // 別行として描画する(帯の直後にマイルストーン行を追加する)。
+  // マイルストーン行を追加した場合は、そのグループの配下にあるタスク行
+  // (予定・実績)を非表示にする - currentGroupHidesTasksで後続の処理に
+  // 伝える。
   function maybeInsertProjectHeadRows(record, noLabel, displayName) {
-    if (!projectBandConfigured || noLabel === previousRenderedNoLabel) {
+    if (noLabel === previousRenderedNoLabel) {
+      return;
+    }
+    currentGroupHidesTasks = false;
+    if (!projectBandConfigured) {
       return;
     }
     var projectStartValue = getFieldValue(record, fieldCodes.project_planned_start_date);
     var projectEndValue = getFieldValue(record, fieldCodes.project_planned_end_date);
     if (!isValidDateRange(projectStartValue, projectEndValue)) {
       // Missing/invalid project dates for this particular group - skip the
-      // band (and therefore the milestones that would ride on it) silently
-      // rather than blocking the group's own task rows from rendering.
-      // (Not counted in any notice; this is expected to be rare since
-      // project_planned_start/end_date are meant to be duplicated from a
-      // project master via a lookup field.)
+      // band (and therefore the milestones row that would follow it)
+      // silently rather than blocking the group's own task rows from
+      // rendering. (Not counted in any notice; this is expected to be rare
+      // since project_planned_start/end_date are meant to be duplicated
+      // from a project master via a lookup field.)
       return;
     }
+
+    var projectRecordIdValue = fieldCodes.project_id ? getFieldValue(record, fieldCodes.project_id) : undefined;
+    var projectRecordId = projectRecordIdValue !== undefined && projectRecordIdValue !== null && projectRecordIdValue !== '' ? String(projectRecordIdValue) : '';
+
+    tasks.push(makeProjectBandTask(
+      noLabel,
+      displayName,
+      projectStartValue,
+      projectEndValue,
+      projectRecordId,
+      fieldCodes.project_master_app_id
+    ));
 
     var milestones = [];
     PROJECT_MILESTONE_SLOTS.forEach(function(slot) {
@@ -495,18 +542,10 @@ function buildTasks(records, fieldCodes) {
       milestones.push({ date: dateValue, label: labelValue ? String(labelValue) : '' });
     });
 
-    var projectRecordIdValue = fieldCodes.project_id ? getFieldValue(record, fieldCodes.project_id) : undefined;
-    var projectRecordId = projectRecordIdValue !== undefined && projectRecordIdValue !== null && projectRecordIdValue !== '' ? String(projectRecordIdValue) : '';
-
-    tasks.push(makeProjectBandTask(
-      noLabel,
-      displayName,
-      projectStartValue,
-      projectEndValue,
-      milestones,
-      projectRecordId,
-      fieldCodes.project_master_app_id
-    ));
+    if (milestones.length > 0) {
+      tasks.push(makeProjectMilestonesRowTask(noLabel, projectStartValue, projectEndValue, milestones));
+      currentGroupHidesTasks = true;
+    }
   }
 
   records.forEach(function(record) {
@@ -527,6 +566,17 @@ function buildTasks(records, fieldCodes) {
     var taskNameValue = fieldCodes.task_name ? getFieldValue(record, fieldCodes.task_name) : undefined;
     var taskName = taskNameValue !== undefined && taskNameValue !== null ? String(taskNameValue) : '';
 
+    maybeInsertProjectHeadRows(record, noLabel, displayName);
+    previousRenderedNoLabel = noLabel;
+
+    if (currentGroupHidesTasks) {
+      // このプロジェクトはマイルストーン行を表示しているため、配下の
+      // タスク行(予定・実績)は表示しない。開始日・終了日の妥当性チェック
+      // 自体を行わないので、開始日・終了日が未入力/不正でもここでは
+      // 「対象外」として集計しない。
+      return;
+    }
+
     var startValue = getFieldValue(record, fieldCodes.start);
     var endValue = getFieldValue(record, fieldCodes.end);
 
@@ -539,9 +589,7 @@ function buildTasks(records, fieldCodes) {
 
     var progress = parseProgress(getFieldValue(record, fieldCodes.progress));
 
-    maybeInsertProjectHeadRows(record, noLabel, displayName);
     tasks.push(makeTask('plan', recordId, noLabel, displayName, taskNoLabel, taskName, startValue, endValue, progress));
-    previousRenderedNoLabel = noLabel;
 
     if (!actualConfigured) {
       // Actual-date tracking isn't set up for this app at all (config left
@@ -737,12 +785,12 @@ function buildLabelsColumn(tasks, svgHost) {
     row.style.height = rowHeightPx + 'px';
     maxBottomPx = Math.max(maxBottomPx, rowTopPx + rowHeightPx);
 
-    // 'plan' is a record's own leading row; 'project' (帯 - マイルストーン
-    // ◆はこの帯の行に重ねて描かれるだけで、別行としてはtasksに含まれない)
-    // は、その帯の行が属するP-IDグループの先頭に挿入される見出し的な行
-    // (see maybeInsertProjectHeadRows() in buildTasks) - どちらが先に
-    // 来ても、同じprevious PrintedNoLabel比較でNo/プロジェクトを表示する。
-    // 'actual'(レコードの2行目)は従来通り対象外。
+    // 'plan' is a record's own leading row; 'project' (帯) はP-ID
+    // グループの先頭に挿入される見出し的な行(see maybeInsertProjectHeadRows()
+    // in buildTasks) - こちらがNo/プロジェクトを表示する。
+    // 'project-milestones-row'(帯の直後、◆を重ねるための別行)と
+    // 'actual'(レコードの2行目)は、いずれも先頭行の続きとして扱い、
+    // 意図的にここでは対象外にしている(空欄のまま)。
     if (task.kind === 'plan' || task.kind === 'project') {
       var showNoAndTitle = task.noLabel !== previousPrintedNoLabel;
       previousPrintedNoLabel = task.noLabel;
@@ -798,19 +846,21 @@ function findBarElementByTaskId(svgHost, taskId) {
   return null;
 }
 
-// Draws each project band's up to-4 milestone markers as a plain SVG
-// overlay on top of that band's own already-rendered bar, rather than as
-// separate Frappe Gantt tasks/rows - see the spec's "同じ1行内に...重ねて
-// 表示する". Mirrors this plugin's established buildLabelsColumn()
+// Draws a project's up-to-4 milestone markers as a plain SVG overlay on
+// top of its own dedicated milestones row's already-rendered (invisible)
+// bar - see makeProjectMilestonesRowTask and .gantt-task-project-
+// milestones-row in desktop.css. Not turned into separate Frappe Gantt
+// tasks itself (the row as a whole already is one; these are the ◆ marks
+// within it). Mirrors this plugin's established buildLabelsColumn()
 // approach of measuring Frappe's actual rendered output instead of
-// predicting it: Y comes directly from the band's own <rect> y/height
+// predicting it: Y comes directly from the row's own <rect> y/height
 // attributes (exactly what Frappe just drew, not a recomputed guess), and
 // X is interpolated along that SAME rect's x/width using the ratio of
-// (milestone date - band start) to (band end - band start) in calendar
-// days - since the rect's pixel width already reflects whatever per-day
-// scale Frappe is using for the current view mode (Day/Week/Month/Year),
-// this sidesteps having to reimplement Frappe's own (fairly involved,
-// view-mode-dependent) date-to-pixel math to get an exactly matching X.
+// (milestone date - row start) to (row end - row start) in calendar days
+// - since the rect's pixel width already reflects whatever per-day scale
+// Frappe is using for the current view mode (Day/Week/Month/Year), this
+// sidesteps having to reimplement Frappe's own (fairly involved, view-
+// mode-dependent) date-to-pixel math to get an exactly matching X.
 function drawProjectMilestoneOverlays(ganttInstance, tasks, svgHost) {
   var svgEl = svgHost.querySelector('svg.gantt');
   if (!svgEl) {
@@ -818,7 +868,7 @@ function drawProjectMilestoneOverlays(ganttInstance, tasks, svgHost) {
   }
 
   tasks.forEach(function(task) {
-    if (!task.isProjectBand || !task.milestones || !task.milestones.length) {
+    if (!task.milestones || !task.milestones.length) {
       return;
     }
     var barEl = findBarElementByTaskId(svgHost, task.id);
@@ -940,6 +990,14 @@ function renderChart(containerEl, tasks, appId) {
     },
     popup: function(ctx) {
       var task = ctx.task;
+      if (task.kind === 'project-milestones-row') {
+        // このタスク自身のバーは非表示(CSS)で、見えているのは
+        // drawProjectMilestoneOverlays()が重ねて描いた◆だけ。◆側は
+        // 自前のmouseenterからshow_popup()を直接呼んでいるので、この
+        // 行本体へのFrappe標準のホバーでは何も表示しない(falseを返すと
+        // ポップアップ自体が出ない)。
+        return false;
+      }
       if (task.isProjectMilestone) {
         // タスクの予定・実績とは無関係の、プロジェクト単位の日付＋任意
         // ラベルの目印。進捗・実績の概念は適用しないため、期間や進捗の
