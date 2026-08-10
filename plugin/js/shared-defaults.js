@@ -11,7 +11,6 @@
     actual_start: 'actual_start',
     actual_end: 'actual_end',
     progress: 'progress',
-    is_milestone: 'is_milestone',
     project_planned_start_date: 'project_planned_start_date',
     project_planned_end_date: 'project_planned_end_date'
   };
