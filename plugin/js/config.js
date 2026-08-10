@@ -15,7 +15,10 @@
     { key: 'end', elementId: 'end_field', types: ['DATE'], required: true },
     { key: 'actual_start', elementId: 'actual_start_field', types: ['DATE'], required: false },
     { key: 'actual_end', elementId: 'actual_end_field', types: ['DATE'], required: false },
-    { key: 'progress', elementId: 'progress_field', types: ['NUMBER'], required: true }
+    { key: 'progress', elementId: 'progress_field', types: ['NUMBER'], required: true },
+    { key: 'is_milestone', elementId: 'is_milestone_field', types: ['CHECK_BOX'], required: false },
+    { key: 'project_planned_start_date', elementId: 'project_planned_start_date_field', types: ['DATE'], required: false },
+    { key: 'project_planned_end_date', elementId: 'project_planned_end_date_field', types: ['DATE'], required: false }
   ];
 
   function showMessage(text, type) {

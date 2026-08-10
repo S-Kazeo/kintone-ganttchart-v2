@@ -95,6 +95,9 @@ function getResolvedConfig() {
   fieldCodes.task_name = resolveOptionalField(savedConfig, 'task_name');
   fieldCodes.actual_start = resolveOptionalField(savedConfig, 'actual_start');
   fieldCodes.actual_end = resolveOptionalField(savedConfig, 'actual_end');
+  fieldCodes.is_milestone = resolveOptionalField(savedConfig, 'is_milestone');
+  fieldCodes.project_planned_start_date = resolveOptionalField(savedConfig, 'project_planned_start_date');
+  fieldCodes.project_planned_end_date = resolveOptionalField(savedConfig, 'project_planned_end_date');
 
   return fieldCodes;
 }
@@ -155,10 +158,29 @@ function getFieldValue(record, fieldCode) {
   return record[fieldCode].value;
 }
 
-function buildFieldsParam(fieldCodes, includeActualFields) {
+// is_milestone is a kintone CHECK_BOX field (the standard kintone idiom for
+// a single on/off flag - there is no dedicated boolean field type), whose
+// value comes back as an array of the selected option labels. "ON" means
+// at least one option is selected; an empty array (or the field being
+// unconfigured/absent on this record) means "OFF".
+function isCheckboxOn(record, fieldCode) {
+  if (!fieldCode || !record[fieldCode]) {
+    return false;
+  }
+  var value = record[fieldCode].value;
+  return Array.isArray(value) ? value.length > 0 : !!value;
+}
+
+function buildFieldsParam(fieldCodes, includeActualFields, includeMilestoneField, includeProjectFields) {
   var fields = ['$id', fieldCodes.title, fieldCodes.start, fieldCodes.end, fieldCodes.progress];
   if (includeActualFields) {
     fields.push(fieldCodes.actual_start, fieldCodes.actual_end);
+  }
+  if (includeMilestoneField) {
+    fields.push(fieldCodes.is_milestone);
+  }
+  if (includeProjectFields) {
+    fields.push(fieldCodes.project_planned_start_date, fieldCodes.project_planned_end_date);
   }
   if (fieldCodes.number) {
     fields.push(fieldCodes.number);
@@ -178,8 +200,8 @@ function buildFieldsParam(fieldCodes, includeActualFields) {
   return unique;
 }
 
-function fetchAllRecords(appId, fieldCodes, includeActualFields) {
-  var fields = buildFieldsParam(fieldCodes, includeActualFields);
+function fetchAllRecords(appId, fieldCodes, includeActualFields, includeMilestoneField, includeProjectFields) {
+  var fields = buildFieldsParam(fieldCodes, includeActualFields, includeMilestoneField, includeProjectFields);
   var allRecords = [];
 
   // Page by "$id > lastId" rather than offset/limit: kintone's REST API
@@ -211,34 +233,76 @@ function fetchAllRecords(appId, fieldCodes, includeActualFields) {
   return fetchPage(null);
 }
 
+// Degrades in stages when the REST fetch fails because a configured field
+// code doesn't actually exist on this app. This matters most right after a
+// v1 -> v2 plugin upgrade: is_milestone / project_planned_start_date /
+// project_planned_end_date are brand-new optional keys, so an app whose
+// config was saved under v1 (and never re-opened) has no saved value for
+// them at all - getResolvedConfig() then falls back to their hardcoded
+// DEFAULT_FIELD_CODES guesses, which very likely don't exist on that app.
+// Without this fallback, every v1 app would fail to fetch records at all
+// the moment desktop.js is upgraded, even though nothing about its actual
+// (v1) configuration changed. Each stage drops one more optional group and
+// retries, converging on whichever fields really exist:
+//   A. everything the config wants (actual + milestone + project)
+//   B. drop milestone + project, keep actual (an app that already had
+//      actual_start/actual_end working under v1 keeps working under v2)
+//   C. drop actual too (the original, pre-v2 fallback level)
 function fetchAllRecordsWithFallback(appId, fieldCodes) {
   var wantsActualFields = !!(fieldCodes.actual_start && fieldCodes.actual_end);
-  if (!wantsActualFields) {
-    return fetchAllRecords(appId, fieldCodes, false).then(function(records) {
-      return { records: records, actualFieldsUnavailable: false };
+  var wantsMilestoneField = !!fieldCodes.is_milestone;
+  var wantsProjectFields = !!(fieldCodes.project_planned_start_date && fieldCodes.project_planned_end_date);
+
+  function dropActualToo(err) {
+    if (!wantsActualFields) {
+      // Nothing left to drop - let the outer .catch() show the generic
+      // fetch-failure notice.
+      return Promise.reject(err);
+    }
+    console.error(
+      '[GanttChartPlugin] Failed to fetch records with actual-date fields, retrying without them.',
+      err
+    );
+    return fetchAllRecords(appId, fieldCodes, false, false, false).then(function(records) {
+      return {
+        records: records,
+        actualFieldsUnavailable: true,
+        milestoneFieldUnavailable: wantsMilestoneField,
+        projectFieldsUnavailable: wantsProjectFields
+      };
     });
   }
 
-  return fetchAllRecords(appId, fieldCodes, true)
+  function dropMilestoneAndProject(err) {
+    if (!wantsMilestoneField && !wantsProjectFields) {
+      return dropActualToo(err);
+    }
+    console.error(
+      '[GanttChartPlugin] Failed to fetch records with milestone/project fields, retrying without them.',
+      err
+    );
+    return fetchAllRecords(appId, fieldCodes, wantsActualFields, false, false)
+      .then(function(records) {
+        return {
+          records: records,
+          actualFieldsUnavailable: false,
+          milestoneFieldUnavailable: wantsMilestoneField,
+          projectFieldsUnavailable: wantsProjectFields
+        };
+      })
+      .catch(dropActualToo);
+  }
+
+  return fetchAllRecords(appId, fieldCodes, wantsActualFields, wantsMilestoneField, wantsProjectFields)
     .then(function(records) {
-      return { records: records, actualFieldsUnavailable: false };
+      return {
+        records: records,
+        actualFieldsUnavailable: false,
+        milestoneFieldUnavailable: false,
+        projectFieldsUnavailable: false
+      };
     })
-    .catch(function(err) {
-      // Most likely cause: fieldCodes.actual_start/actual_end name a field
-      // that doesn't exist on this app - e.g. the default codes were never
-      // actually created there, or the config was upgraded to add these
-      // before the app's fields were. Retry once without those fields so
-      // the chart still renders (plan bars only) instead of failing
-      // outright; buildTasks() already treats a missing actual_start/
-      // actual_end field code as "no actual bar for this record".
-      console.error(
-        '[GanttChartPlugin] Failed to fetch records with actual-date fields, retrying without them.',
-        err
-      );
-      return fetchAllRecords(appId, fieldCodes, false).then(function(records) {
-        return { records: records, actualFieldsUnavailable: true };
-      });
-    });
+    .catch(dropMilestoneAndProject);
 }
 
 // One record can put up to two adjacent rows on the chart: a "plan" bar
@@ -265,28 +329,105 @@ function makeTask(kind, recordId, noLabel, displayName, taskNoLabel, taskName, s
   };
 }
 
+// A milestone record produces up to two ◆ markers instead of a plan/actual
+// bar pair: always one from `start` (the target date - drawn as an outline
+// per prepare_values() below since it isn't necessarily reached yet), and,
+// only when actual_start is present and valid, a second filled one from
+// actual_start (the date it was actually reached). kind is 'milestone-
+// planned' or 'milestone-actual' - distinct from the plain 'milestone'
+// name so it can be told apart from the (unrelated) 'plan'/'actual' kinds
+// used for normal tasks.
+function makeMilestoneTask(variant, recordId, noLabel, displayName, taskNoLabel, taskName, dateValue) {
+  var variantLabel = variant === 'actual' ? '実績マイルストーン' : '予定マイルストーン';
+  return {
+    id: 'record-' + recordId + '-milestone-' + variant,
+    name: variantLabel + ': ' + displayName,
+    cardTitle: displayName,
+    noLabel: noLabel,
+    taskNoLabel: taskNoLabel,
+    taskName: taskName,
+    // Same date for start/end: Gantt.setup_tasks() already treats an end
+    // date with no time component as "end of that same day" (bumps it by
+    // 24h), which is exactly how every other single-day bar in this chart
+    // already renders - no special-casing needed there. The visible ◆
+    // shape itself comes entirely from CSS (see .gantt-task-milestone-*
+    // in desktop.css), not from this 1-day span.
+    start: dateValue,
+    end: dateValue,
+    // 進捗率は使用しない(達成/未達成は日付の有無だけで表現する)。0にして
+    // おけば bar-progress の幅は0になり、CSSのdisplay:noneと合わせて
+    // 二重に隠れる。
+    progress: 0,
+    custom_class: 'gantt-task-milestone-' + variant,
+    kind: 'milestone-' + variant,
+    isMilestone: true,
+    recordId: recordId
+  };
+}
+
+// One row spanning a whole project's planned period, drawn once at the top
+// of each run of consecutive same-P-ID records (see maybeInsertProjectBand
+// below). Not tied to a single record (recordId: null), so on_click in
+// renderChart() must skip navigation for it.
+function makeProjectBandTask(noLabel, displayName, startValue, endValue) {
+  return {
+    id: 'project-band-' + noLabel,
+    name: 'プロジェクト: ' + displayName,
+    cardTitle: displayName,
+    noLabel: noLabel,
+    taskNoLabel: '',
+    taskName: '',
+    start: startValue,
+    end: endValue,
+    progress: 0,
+    custom_class: 'gantt-task-project',
+    kind: 'project',
+    isProjectBand: true,
+    recordId: null
+  };
+}
+
 // Converts a kintone record list into Frappe Gantt's tasks array format.
 function buildTasks(records, fieldCodes) {
   var tasks = [];
   var skippedCount = 0;
   var actualSkippedCount = 0;
+  var milestoneSkippedCount = 0;
+  var milestoneActualSkippedCount = 0;
   var actualConfigured = !!(fieldCodes.actual_start && fieldCodes.actual_end);
+  var milestoneConfigured = !!fieldCodes.is_milestone;
+  var projectBandConfigured = !!(fieldCodes.project_planned_start_date && fieldCodes.project_planned_end_date);
 
-  records.forEach(function(record) {
-    var startValue = getFieldValue(record, fieldCodes.start);
-    var endValue = getFieldValue(record, fieldCodes.end);
+  // Tracks the P-ID (noLabel) of the most recently rendered row, exactly
+  // like buildLabelsColumn()'s own previousPrintedNoLabel - reused here so
+  // a project band is inserted only once per run of consecutive same-P-ID
+  // records, immediately before the first one. Records are only grouped by
+  // arriving consecutively with the same P-ID in $id fetch order (there is
+  // no explicit "group by" pass) - the same order-dependent assumption the
+  // existing 左固定列 P-ID dedup already relies on.
+  var previousRenderedNoLabel;
 
-    // The plan bar is the primary schedule for the row; without it
-    // there's nothing meaningful to chart, so the whole record is skipped.
-    if (!isValidDateRange(startValue, endValue)) {
-      skippedCount++;
+  function maybeInsertProjectBand(record, noLabel, displayName) {
+    if (!projectBandConfigured || noLabel === previousRenderedNoLabel) {
       return;
     }
+    var projectStartValue = getFieldValue(record, fieldCodes.project_planned_start_date);
+    var projectEndValue = getFieldValue(record, fieldCodes.project_planned_end_date);
+    if (!isValidDateRange(projectStartValue, projectEndValue)) {
+      // Missing/invalid project dates for this particular group - skip the
+      // band silently rather than blocking the group's own task rows from
+      // rendering. (Not counted in any notice; this is expected to be rare
+      // since project_planned_start/end_date are meant to be duplicated
+      // from a project master via a lookup field.)
+      return;
+    }
+    tasks.push(makeProjectBandTask(noLabel, displayName, projectStartValue, projectEndValue));
+  }
 
-    var titleValue = getFieldValue(record, fieldCodes.title);
+  records.forEach(function(record) {
     var recordId = record.$id.value;
+    var titleValue = getFieldValue(record, fieldCodes.title);
     var displayName = titleValue ? String(titleValue) : '(タイトル未設定 #' + recordId + ')';
-    var progress = parseProgress(getFieldValue(record, fieldCodes.progress));
     var numberValue = fieldCodes.number ? getFieldValue(record, fieldCodes.number) : undefined;
     // Falls back to the record ID both when the "No" field isn't
     // configured at all and when this particular record just has no
@@ -301,7 +442,45 @@ function buildTasks(records, fieldCodes) {
     var taskNameValue = fieldCodes.task_name ? getFieldValue(record, fieldCodes.task_name) : undefined;
     var taskName = taskNameValue !== undefined && taskNameValue !== null ? String(taskNameValue) : '';
 
+    if (milestoneConfigured && isCheckboxOn(record, fieldCodes.is_milestone)) {
+      // is_milestone が ON のレコードは、通常の予定・実績バー生成を完全に
+      // スキップする。
+      var milestoneStartValue = getFieldValue(record, fieldCodes.start);
+      if (!isValidDateString(milestoneStartValue)) {
+        milestoneSkippedCount++;
+        return;
+      }
+
+      maybeInsertProjectBand(record, noLabel, displayName);
+      tasks.push(makeMilestoneTask('planned', recordId, noLabel, displayName, taskNoLabel, taskName, milestoneStartValue));
+      previousRenderedNoLabel = noLabel;
+
+      var milestoneActualStartValue = getFieldValue(record, fieldCodes.actual_start);
+      if (milestoneActualStartValue) {
+        if (isValidDateString(milestoneActualStartValue)) {
+          tasks.push(makeMilestoneTask('actual', recordId, noLabel, displayName, taskNoLabel, taskName, milestoneActualStartValue));
+        } else {
+          milestoneActualSkippedCount++;
+        }
+      }
+      return;
+    }
+
+    var startValue = getFieldValue(record, fieldCodes.start);
+    var endValue = getFieldValue(record, fieldCodes.end);
+
+    // The plan bar is the primary schedule for the row; without it
+    // there's nothing meaningful to chart, so the whole record is skipped.
+    if (!isValidDateRange(startValue, endValue)) {
+      skippedCount++;
+      return;
+    }
+
+    var progress = parseProgress(getFieldValue(record, fieldCodes.progress));
+
+    maybeInsertProjectBand(record, noLabel, displayName);
     tasks.push(makeTask('plan', recordId, noLabel, displayName, taskNoLabel, taskName, startValue, endValue, progress));
+    previousRenderedNoLabel = noLabel;
 
     if (!actualConfigured) {
       // Actual-date tracking isn't set up for this app at all (config left
@@ -325,7 +504,13 @@ function buildTasks(records, fieldCodes) {
     }
   });
 
-  return { tasks: tasks, skippedCount: skippedCount, actualSkippedCount: actualSkippedCount };
+  return {
+    tasks: tasks,
+    skippedCount: skippedCount,
+    actualSkippedCount: actualSkippedCount,
+    milestoneSkippedCount: milestoneSkippedCount,
+    milestoneActualSkippedCount: milestoneActualSkippedCount
+  };
 }
 
 function setNotice(noticeEl, text, type) {
@@ -493,7 +678,14 @@ function buildLabelsColumn(tasks, svgHost) {
     row.style.height = rowHeightPx + 'px';
     maxBottomPx = Math.max(maxBottomPx, rowTopPx + rowHeightPx);
 
-    if (task.kind === 'plan') {
+    // 'plan'/'milestone-planned' are a record's own leading row; 'project'
+    // is the aggregate band inserted ahead of a P-ID group (see
+    // maybeInsertProjectBand() in buildTasks) - whichever of these actually
+    // comes first for a given P-ID is the one that shows No/プロジェクト,
+    // via the same previousPrintedNoLabel comparison used for the plain
+    // P-ID dedup. 'actual'/'milestone-actual' (a record's second row) are
+    // intentionally left out here, same as before.
+    if (task.kind === 'plan' || task.kind === 'milestone-planned' || task.kind === 'project') {
       var showNoAndTitle = task.noLabel !== previousPrintedNoLabel;
       previousPrintedNoLabel = task.noLabel;
       row.innerHTML =
@@ -572,10 +764,36 @@ function renderChart(containerEl, tasks, appId) {
       saveViewMode(appId, lastViewMode);
     },
     on_click: function(task) {
-      openRecordDetail(appId, task.recordId);
+      // The project band isn't tied to one record (recordId: null) - there
+      // is no detail screen to open for it.
+      if (task.recordId) {
+        openRecordDetail(appId, task.recordId);
+      }
     },
     popup: function(ctx) {
       var task = ctx.task;
+      if (task.isMilestone) {
+        // 期間ではなく日付1行のみ。達成/未達成(実績日の有無)はタイトル
+        // (予定マイルストーン/実績マイルストーン)と◆の塗りつぶし有無
+        // (CSS)で表現済みなので、ここでは繰り返さない。
+        return (
+          '<div class="gantt-popup-title">' + escapeHtml(task.name) + '</div>' +
+          '<div class="gantt-popup-row"><span class="gantt-popup-label">日付:</span> ' +
+          escapeHtml(task.start) +
+          '</div>' +
+          '<div class="gantt-popup-hint">クリックで明細画面を開けます</div>'
+        );
+      }
+      if (task.isProjectBand) {
+        return (
+          '<div class="gantt-popup-title">' + escapeHtml(task.name) + '</div>' +
+          '<div class="gantt-popup-row"><span class="gantt-popup-label">プロジェクト期間:</span> ' +
+          escapeHtml(task.start) +
+          ' 〜 ' +
+          escapeHtml(task.end) +
+          '</div>'
+        );
+      }
       var periodLabel = task.kind === 'actual' ? '実績期間:' : '予定期間:';
       return (
         '<div class="gantt-popup-title">' + escapeHtml(task.name) + '</div>' +
@@ -625,14 +843,24 @@ function renderGanttView(appId, fieldCodes) {
       }
 
       var records = fetchResult.records;
-      // When actual_start/actual_end got dropped from the fetch (they
-      // don't exist on this app), buildTasks() must not try to read them
-      // off the fetched records either - clearing just those two field
-      // codes makes it treat actual-date tracking as unconfigured, the
-      // same as when the admin leaves the config fields blank.
-      var buildFieldCodes = fetchResult.actualFieldsUnavailable
-        ? Object.assign({}, fieldCodes, { actual_start: '', actual_end: '' })
-        : fieldCodes;
+      // When a field got dropped from the fetch (it doesn't exist on this
+      // app), buildTasks() must not try to read it off the fetched records
+      // either - clearing just that field code makes it treat the
+      // corresponding feature as unconfigured, the same as when the admin
+      // leaves the config field blank.
+      var buildFieldCodes = fieldCodes;
+      if (fetchResult.actualFieldsUnavailable) {
+        buildFieldCodes = Object.assign({}, buildFieldCodes, { actual_start: '', actual_end: '' });
+      }
+      if (fetchResult.milestoneFieldUnavailable) {
+        buildFieldCodes = Object.assign({}, buildFieldCodes, { is_milestone: '' });
+      }
+      if (fetchResult.projectFieldsUnavailable) {
+        buildFieldCodes = Object.assign({}, buildFieldCodes, {
+          project_planned_start_date: '',
+          project_planned_end_date: ''
+        });
+      }
       var result = buildTasks(records, buildFieldCodes);
 
       try {
@@ -668,6 +896,40 @@ function renderGanttView(appId, fieldCodes) {
           '実績開始日・実績終了日が未入力(または不正な日付形式)のため、' +
             result.actualSkippedCount +
             '件は実績の帯を表示していません。'
+        );
+      }
+      if (result.milestoneSkippedCount > 0) {
+        noticeLines.push(
+          'マイルストーン対象レコードの開始日(' +
+            fieldCodes.start +
+            ')が未入力(または不正な日付形式)のため、' +
+            result.milestoneSkippedCount +
+            '件のレコードをガントチャートに表示していません。'
+        );
+      }
+      if (result.milestoneActualSkippedCount > 0) {
+        noticeLines.push(
+          'マイルストーン対象レコードの実績開始日(' +
+            fieldCodes.actual_start +
+            ')が不正な日付形式のため、' +
+            result.milestoneActualSkippedCount +
+            '件は実績マイルストーンを表示していません。'
+        );
+      }
+      if (fetchResult.milestoneFieldUnavailable) {
+        noticeLines.push(
+          'マイルストーンフラグ(' +
+            fieldCodes.is_milestone +
+            ')のフィールドがこのアプリに見つからないため、マイルストーン表示は無効です。プラグインの設定を確認してください。'
+        );
+      }
+      if (fetchResult.projectFieldsUnavailable) {
+        noticeLines.push(
+          'プロジェクト予定開始日(' +
+            fieldCodes.project_planned_start_date +
+            ')・プロジェクト予定終了日(' +
+            fieldCodes.project_planned_end_date +
+            ')のフィールドがこのアプリに見つからないため、プロジェクト帯表示は無効です。プラグインの設定を確認してください。'
         );
       }
       setNotice(noticeEl, noticeLines.join(' '), noticeLines.length > 0 ? 'warning' : 'info');

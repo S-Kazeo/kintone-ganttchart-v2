@@ -179,6 +179,81 @@
   fill: #222;
 }
 
+/* Frappe Gantt 1.2.2 (the version pinned in package.json) has no built-in
+   type:'milestone' marker - this fakes a small ◆ by shrinking a normal
+   1-day .bar rect to a 16x16 square and rotating it 45deg. The selectors
+   below repeat ".bar-wrapper.gantt-task-milestone-*" (4 class selectors)
+   rather than the shorter ".gantt-task-milestone-* .bar" pattern used for
+   .gantt-task-plan/.gantt-task-actual colors above, because frappe-gantt's
+   own ".gantt .bar-wrapper .bar { fill: ...; stroke: ...; }" rule is
+   already 3 class selectors - a 2-selector override would lose to it on
+   specificity regardless of source order. translateY(7px) compensates for
+   the 30px row height (GANTT_BAR_HEIGHT) shrinking to a 16px square
+   ((30-16)/2=7), keeping the marker vertically centered in its row so
+   buildLabelsColumn()'s row measurement (based on the rendered
+   .bar-wrapper bounding box) still lines up with the label column - see
+   the "実機のフォント設定" pitfalls already logged in CLAUDE.md for why
+   this plugin measures rendered DOM instead of predicting pixel values. */
+.gantt .bar-wrapper.gantt-task-milestone-planned .bar,
+.gantt .bar-wrapper.gantt-task-milestone-actual .bar {
+  width: 16px;
+  height: 16px;
+  rx: 0;
+  ry: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: translateY(7px) rotate(45deg);
+}
+
+.gantt .bar-wrapper.gantt-task-milestone-planned .bar {
+  /* 未達成(枠のみ)。fill:none ではなく不透明な白にしているのは、SVGの
+     既定のヒットテスト(pointer-events: visiblePainted)は塗りつぶしが
+     無い領域をクリック/ホバー対象にしないため - fill:none だと◆の内側
+     でポップアップが開かなくなる。 */
+  fill: #fff;
+  stroke: #7a5ea8;
+  stroke-width: 2;
+}
+
+.gantt .bar-wrapper.gantt-task-milestone-actual .bar {
+  /* 達成(塗りつぶし) */
+  fill: #7a5ea8;
+  stroke: #7a5ea8;
+  stroke-width: 2;
+}
+
+.gantt .bar-wrapper.gantt-task-milestone-planned .bar-progress,
+.gantt .bar-wrapper.gantt-task-milestone-actual .bar-progress {
+  display: none;
+}
+
+.gantt-task-milestone-planned .bar-label,
+.gantt-task-milestone-actual .bar-label {
+  fill: #222;
+}
+
+/* プロジェクト全体期間の集計帯(makeProjectBandTask() in desktop.js)。
+   通常タスクバーとは異なる色・スタイルにし、進捗の塗りつぶしは行わない
+   (task.progressは常に0にしているのでbar-progressの幅はもともと0だが、
+   念のためdisplay:noneでも隠す)。幅・高さは通常バーと同じ計算のままで、
+   プロジェクト予定開始日〜終了日の実際の期間を表す。 */
+.gantt .bar-wrapper.gantt-task-project .bar {
+  fill: #e4dcf5;
+  stroke: #7a5ea8;
+  stroke-width: 1.5;
+  rx: 8;
+  ry: 8;
+}
+
+.gantt .bar-wrapper.gantt-task-project .bar-progress {
+  display: none;
+}
+
+.gantt-task-project .bar-label {
+  fill: #4a3a6b;
+  font-weight: bold;
+}
+
 /* Custom popup content (see popup() callback in desktop.js) */
 .gantt-popup-title {
   font-weight: bold;

@@ -136,6 +136,21 @@
       <select id="progress_field" name="progress_field"></select>
       <span class="field-hint">数値フィールド(0〜100)</span>
     </div>
+    <div class="field-row">
+      <label for="is_milestone_field">マイルストーンフラグ (is_milestone)</label>
+      <select id="is_milestone_field" name="is_milestone_field"></select>
+      <span class="field-hint">チェックボックスフィールド(任意。ONのレコードは予定・実績バーの代わりに◆形のマイルストーンとして表示。未設定の場合はマイルストーン表示は無効)</span>
+    </div>
+    <div class="field-row">
+      <label for="project_planned_start_date_field">プロジェクト予定開始日 (project_planned_start_date)</label>
+      <select id="project_planned_start_date_field" name="project_planned_start_date_field"></select>
+      <span class="field-hint">日付フィールド(任意。通常はルックアップでプロジェクトマスタから複製したフィールド。プロジェクト帯の開始位置。未設定の場合はプロジェクト帯表示は無効)</span>
+    </div>
+    <div class="field-row">
+      <label for="project_planned_end_date_field">プロジェクト予定終了日 (project_planned_end_date)</label>
+      <select id="project_planned_end_date_field" name="project_planned_end_date_field"></select>
+      <span class="field-hint">日付フィールド(任意。通常はルックアップでプロジェクトマスタから複製したフィールド。プロジェクト帯の終了位置。未設定の場合はプロジェクト帯表示は無効)</span>
+    </div>
 
     <div class="actions">
       <button type="submit" id="save_button">保存</button>
