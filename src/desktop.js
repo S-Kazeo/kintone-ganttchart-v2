@@ -387,8 +387,65 @@ function makeProjectBandTask(noLabel, displayName, startValue, endValue) {
   };
 }
 
+// Compares two field values for sortRecordsForDisplay() below. Numeric-
+// aware (falls back to a plain string compare otherwise) because the P-ID
+// (fieldCodes.number) and タスクNo (fieldCodes.task_number) fields can be
+// RECORD_NUMBER/NUMBER *or* SINGLE_LINE_TEXT (all three are allowed field
+// types for them - see FIELD_SELECTORS in config.js) - a plain string
+// compare would sort "10" before "2".
+function compareSortValues(a, b) {
+  var aStr = a === undefined || a === null ? '' : String(a);
+  var bStr = b === undefined || b === null ? '' : String(b);
+  var aNum = aStr !== '' && !isNaN(Number(aStr)) ? Number(aStr) : null;
+  var bNum = bStr !== '' && !isNaN(Number(bStr)) ? Number(bStr) : null;
+  if (aNum !== null && bNum !== null) {
+    return aNum - bNum;
+  }
+  return aStr.localeCompare(bStr, 'ja');
+}
+
+// The chart must always display in P-ID(プロジェクトID) ascending, then
+// タスクNo ascending order - this also makes the P-ID grouping that
+// buildLabelsColumn() (左固定列の空欄化) and maybeInsertProjectBand()
+// (プロジェクト帯) both rely on hold unconditionally, instead of merely
+// happening to hold whenever kintone's $id fetch order already matched it.
+// Sorted client-side (rather than via the REST API's own "order by") so
+// fetchAllRecords()'s existing $id-cursor pagination - which every app
+// size (including >10,000 records) already depends on - never has to
+// change; also sidesteps kintone's query "order by" not supporting
+// relational operators on SINGLE_LINE_TEXT fields, which P-ID/タスクNo are
+// allowed to be.
+function sortRecordsForDisplay(records, fieldCodes) {
+  var withKeys = records.map(function(record, index) {
+    var numberValue = fieldCodes.number ? getFieldValue(record, fieldCodes.number) : undefined;
+    var pid = numberValue !== undefined && numberValue !== null && numberValue !== '' ? numberValue : record.$id.value;
+    var taskNo = fieldCodes.task_number ? getFieldValue(record, fieldCodes.task_number) : undefined;
+    return { record: record, pid: pid, taskNo: taskNo, index: index };
+  });
+  withKeys.sort(function(a, b) {
+    var pidCompare = compareSortValues(a.pid, b.pid);
+    if (pidCompare !== 0) {
+      return pidCompare;
+    }
+    var taskNoCompare = compareSortValues(a.taskNo, b.taskNo);
+    if (taskNoCompare !== 0) {
+      return taskNoCompare;
+    }
+    // Ties (same P-ID and same/blank タスクNo) keep their original fetch
+    // ($id ascending) order - Array.prototype.sort is stable, so returning
+    // the original index difference here is only needed because withKeys
+    // is a new array of wrapper objects, not the records themselves.
+    return a.index - b.index;
+  });
+  return withKeys.map(function(item) {
+    return item.record;
+  });
+}
+
 // Converts a kintone record list into Frappe Gantt's tasks array format.
 function buildTasks(records, fieldCodes) {
+  records = sortRecordsForDisplay(records, fieldCodes);
+
   var tasks = [];
   var skippedCount = 0;
   var actualSkippedCount = 0;

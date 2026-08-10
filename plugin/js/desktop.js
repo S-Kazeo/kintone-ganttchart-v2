@@ -1991,7 +1991,40 @@
       recordId: null
     };
   }
+  function compareSortValues(a, b2) {
+    var aStr = a === void 0 || a === null ? "" : String(a);
+    var bStr = b2 === void 0 || b2 === null ? "" : String(b2);
+    var aNum = aStr !== "" && !isNaN(Number(aStr)) ? Number(aStr) : null;
+    var bNum = bStr !== "" && !isNaN(Number(bStr)) ? Number(bStr) : null;
+    if (aNum !== null && bNum !== null) {
+      return aNum - bNum;
+    }
+    return aStr.localeCompare(bStr, "ja");
+  }
+  function sortRecordsForDisplay(records, fieldCodes) {
+    var withKeys = records.map(function(record, index) {
+      var numberValue = fieldCodes.number ? getFieldValue(record, fieldCodes.number) : void 0;
+      var pid = numberValue !== void 0 && numberValue !== null && numberValue !== "" ? numberValue : record.$id.value;
+      var taskNo = fieldCodes.task_number ? getFieldValue(record, fieldCodes.task_number) : void 0;
+      return { record, pid, taskNo, index };
+    });
+    withKeys.sort(function(a, b2) {
+      var pidCompare = compareSortValues(a.pid, b2.pid);
+      if (pidCompare !== 0) {
+        return pidCompare;
+      }
+      var taskNoCompare = compareSortValues(a.taskNo, b2.taskNo);
+      if (taskNoCompare !== 0) {
+        return taskNoCompare;
+      }
+      return a.index - b2.index;
+    });
+    return withKeys.map(function(item) {
+      return item.record;
+    });
+  }
   function buildTasks(records, fieldCodes) {
+    records = sortRecordsForDisplay(records, fieldCodes);
     var tasks = [];
     var skippedCount = 0;
     var actualSkippedCount = 0;
