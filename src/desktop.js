@@ -339,9 +339,16 @@ function makeTask(kind, recordId, noLabel, displayName, taskNoLabel, taskName, s
 // used for normal tasks.
 function makeMilestoneTask(variant, recordId, noLabel, displayName, taskNoLabel, taskName, dateValue) {
   var variantLabel = variant === 'actual' ? '実績マイルストーン' : '予定マイルストーン';
+  // バー本体のラベル/ポップアップ見出し(このオブジェクトのnameプロパティ)
+  // は、同じプロジェクト内の複数マイルストーンを見分けられるよう、
+  // カードタイトル(プロジェクト名)ではなくタスク名を表示する。タスク名
+  // (task_name)は任意項目なので、未設定・未入力の場合はレコードIDを
+  // 添えたプレースホルダーで代用する(displayNameの「(タイトル未設定
+  // #ID)」フォールバックと同じ考え方)。
+  var milestoneLabel = taskName ? taskName : '(タスク名未設定 #' + recordId + ')';
   return {
     id: 'record-' + recordId + '-milestone-' + variant,
-    name: variantLabel + ': ' + displayName,
+    name: variantLabel + ': ' + milestoneLabel,
     cardTitle: displayName,
     noLabel: noLabel,
     taskNoLabel: taskNoLabel,

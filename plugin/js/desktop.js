@@ -1949,9 +1949,10 @@
   }
   function makeMilestoneTask(variant, recordId, noLabel, displayName, taskNoLabel, taskName, dateValue) {
     var variantLabel = variant === "actual" ? "\u5B9F\u7E3E\u30DE\u30A4\u30EB\u30B9\u30C8\u30FC\u30F3" : "\u4E88\u5B9A\u30DE\u30A4\u30EB\u30B9\u30C8\u30FC\u30F3";
+    var milestoneLabel = taskName ? taskName : "(\u30BF\u30B9\u30AF\u540D\u672A\u8A2D\u5B9A #" + recordId + ")";
     return {
       id: "record-" + recordId + "-milestone-" + variant,
-      name: variantLabel + ": " + displayName,
+      name: variantLabel + ": " + milestoneLabel,
       cardTitle: displayName,
       noLabel,
       taskNoLabel,
